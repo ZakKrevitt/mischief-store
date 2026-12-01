@@ -210,6 +210,17 @@ test("a photo that is already 16:9 fills the frame, and fill can be forced", asy
   assert.equal((await toWideFrame(await busyPhoto(), { fill: "color" })).fill, "color");
 });
 
+test("near-16:9 images from image models are cropped to fill, and 3:2 photos still get a backdrop", async () => {
+  const sized = async (w: number, h: number) => new Uint8Array(await sharp({ create: { width: w, height: h, channels: 3, background: "#808080" } }).jpeg().toBuffer());
+  for (const resolution of ["480p", "720p"] as const) {
+    const frame = await toWideFrame(await sized(1376, 768), { resolution });
+    assert.equal(frame.fill, "none", resolution);
+    const meta = await sharp(frame.jpeg).metadata();
+    assert.deepEqual([meta.width, meta.height], resolution === "480p" ? [832, 480] : [1280, 720]);
+  }
+  assert.notEqual((await toWideFrame(await sized(1500, 1000))).fill, "none");
+});
+
 test("transparent PNGs sit on white, the way stores show them", async () => {
   const png = new Uint8Array(await sharp({ create: { width: 400, height: 400, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } }).png().toBuffer());
   const stats = await borderStats(await sharp(png).flatten({ background: "#ffffff" }).toBuffer());
