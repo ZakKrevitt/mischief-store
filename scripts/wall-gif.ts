@@ -23,7 +23,7 @@ export function makeWallGif(dir: string, manifest: WallManifest, opts: { columns
   const inputs = clips.flatMap((i) => (manifest.dryRun ? ["-loop", "1", "-t", "1", "-i", join(dir, i.frame!)] : ["-stream_loop", "-1", "-t", "3", "-i", join(dir, i.video!)]));
   // Pad the grid with black tiles so xstack always gets a full rectangle.
   const blanks = columns * rows - clips.length;
-  const scaled = clips.map((_, n) => `[${n}:v]fps=12,scale=${TILE_W}:${TILE_H}:force_original_aspect_ratio=decrease,pad=${TILE_W}:${TILE_H}:(ow-iw)/2:(oh-ih)/2:color=0x151614,setsar=1[v${n}]`);
+  const scaled = clips.map((_, n) => `[${n}:v]fps=12,scale=${TILE_W}:${TILE_H}:force_original_aspect_ratio=increase,crop=${TILE_W}:${TILE_H},setsar=1[v${n}]`);
   const blankDefs = Array.from({ length: blanks }, (_, b) => `color=c=0x151614:s=${TILE_W}x${TILE_H}:r=12:d=3[b${b}]`);
   const labels = [...clips.map((_, n) => `[v${n}]`), ...Array.from({ length: blanks }, (_, b) => `[b${b}]`)];
   const layout = labels.map((_, n) => `${(n % columns) * TILE_W}_${Math.floor(n / columns) * TILE_H}`).join("|");

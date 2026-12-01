@@ -5,6 +5,7 @@
  *   npm run test-run -- https://shop.example.com/collections/tea --limit 16 --preset float
  *   npm run test-run -- allbirds.com --dry-run                frames only, free, no key needed
  *   npm run test-run -- allbirds.com --prompt "Slow push in on the {title}" --duration 5 --resolution 720p
+ *   npm run test-run -- allbirds.com --exclude some-handle,other-handle   leave products out
  *
  * Writes media/<store>/<id>/: one .jpg first frame and one .mp4 per product, manifest.json with
  * cost and wall time per product, and wall.gif (a grid of the loops) when ffmpeg is installed.
@@ -33,6 +34,7 @@ const { values, positionals } = parseArgs({
     duration: { type: "string", default: "3" },
     resolution: { type: "string", default: "480p" },
     fill: { type: "string", default: "auto" },
+    exclude: { type: "string", default: "" },
     "dry-run": { type: "boolean", default: false },
     yes: { type: "boolean", default: false },
   },
@@ -61,7 +63,9 @@ const fill = values.fill as Fill;
 const limit = Number(values.limit);
 
 const { origin, collection, products: all } = await fetchProducts(store, { limit: Math.max(limit * 2, limit + 10) });
-const products = all.filter((p) => p.imageUrl).slice(0, limit);
+// --exclude handle1,handle2 leaves products out, for example ones whose photos show people.
+const excluded = new Set(values.exclude.split(",").map((h) => h.trim()).filter(Boolean));
+const products = all.filter((p) => p.imageUrl && !excluded.has(p.handle)).slice(0, limit);
 const price = priceWall(products, duration, resolution);
 
 console.log(`${origin}${collection ? ` (collection ${collection})` : ""}: ${products.length} products with photos`);
