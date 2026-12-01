@@ -40,6 +40,12 @@ const PRODUCT_HEIGHT = 0.88;
 /** A border is plain when this share of its pixels sits within PLAIN_TOLERANCE of its median colour. */
 const PLAIN_BORDER_SHARE = 0.8;
 const PLAIN_TOLERANCE = 14;
+/**
+ * A photo within this share of the frame's aspect is cropped to fill it, not padded.
+ * 5% covers true 16:9 and the near-16:9 sizes image models return (1376x768 is 3.4% off
+ * 832x480), while 3:2 photos (13% off) still get a backdrop.
+ */
+const WIDE_ENOUGH = 0.05;
 
 export async function toWideFrame(
   image: Uint8Array,
@@ -53,7 +59,7 @@ export async function toWideFrame(
   const sourceAspect = meta.width / meta.height;
   const target = width / height;
 
-  if (Math.abs(sourceAspect - target) / target < 0.03) {
+  if (Math.abs(sourceAspect - target) / target < WIDE_ENOUGH) {
     const jpeg = await sharp(source).resize(width, height, { fit: "cover" }).jpeg({ quality: 90 }).toBuffer();
     return { jpeg: new Uint8Array(jpeg), width, height, fill: "none", sourceAspect };
   }
