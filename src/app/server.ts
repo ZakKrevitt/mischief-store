@@ -121,7 +121,8 @@ export function createApp(opts: ServerOptions = {}) {
 
       const price = priceWall(products, duration, resolution);
       if (!dryRun) {
-        const after = budget.spentUsd + price.totalUsd;
+        // Walls still running have approved spend that is not reserved yet; count it too.
+        const after = budget.spentUsd + budget.committedUsd + price.totalUsd;
         if (after > HARD_STOP_USD) {
           return json(res, 400, {
             error: `This wall would bring this session to $${after.toFixed(2)}, past the $${HARD_STOP_USD} hard stop. Pick fewer products, or use 480p or 3 s clips.`,

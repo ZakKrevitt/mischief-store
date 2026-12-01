@@ -6,6 +6,8 @@
  * Spend guards: the whole wall is priced before anything is submitted. budget.approve()
  * asks for confirmation above $5 and refuses past $20. Each clip reserves its estimate
  * before it is submitted, so the hard stop holds even mid-run. At most 3 clips run at once.
+ * A clip whose poll or download fails is resumed by job id, never submitted again, and a
+ * 401, 402 or 403 on submit stops the rest of the wall (every later clip would fail too).
  */
 
 import { mkdir, writeFile } from "node:fs/promises";
@@ -15,6 +17,9 @@ import {
   estimateCostUsd,
   generate as mischiefGenerate,
   mapWithConcurrency,
+  resume as mischiefResume,
+  resumableJob,
+  shouldStopBatch,
   type Duration,
   type MischiefRequest,
   type MischiefResult,
@@ -80,6 +85,8 @@ export interface WallOptions {
   onUpdate?: (manifest: WallManifest) => void;
   /** Injected in tests. */
   generate?: (req: MischiefRequest, opts: ClientOptions) => Promise<MischiefResult>;
+  /** Injected in tests. Finishes a submitted job without paying again. */
+  resume?: typeof mischiefResume;
   fetchImage?: (src: string) => Promise<Uint8Array>;
   clientOptions?: ClientOptions;
   now?: () => Date;
@@ -109,6 +116,7 @@ export async function runWall(opts: WallOptions): Promise<WallManifest> {
   const template = opts.promptTemplate.trim();
   if (!template) throw new Error("A motion prompt is required: mischief rejects requests without one.");
   const generate = opts.generate ?? mischiefGenerate;
+  const resumeJob = opts.resume ?? mischiefResume;
   const getImage = opts.fetchImage ?? ((src: string) => defaultFetchImage(src, { signal: opts.signal }));
   const now = opts.now ?? (() => new Date());
   const perClip = estimateCostUsd(duration, resolution);
@@ -160,78 +168,94 @@ export async function runWall(opts: WallOptions): Promise<WallManifest> {
   };
 
   const runnable = manifest.items.filter((i) => i.status === "queued");
-  if (!opts.dryRun) await opts.budget.approve(perClip * runnable.length);
+  const batch = opts.dryRun ? null : await opts.budget.approve(perClip * runnable.length);
   await save();
+  // Set when a submit fails in a way every later clip would too (bad key, no credits).
+  let stopReason: string | null = null;
+  const stopped = () => opts.signal?.aborted || stopReason !== null;
 
   const started = Date.now();
-  await mapWithConcurrency(runnable, opts.concurrency ?? CONCURRENCY, async (item) => {
-    if (opts.signal?.aborted) {
-      item.status = "skipped";
-      item.error = "Stopped before it started.";
-      return save();
-    }
-    const name = fileName(item.product);
-    try {
-      item.status = "framing";
-      await save();
-      const frame = await toWideFrame(await getImage(item.product.imageUrl!), { resolution, fill });
-      item.frame = `${name}.jpg`;
-      item.fill = frame.fill;
-      await writeFile(join(dir, item.frame), frame.jpeg);
-
-      if (opts.dryRun) {
-        item.status = "framed";
+  try {
+    await mapWithConcurrency(runnable, opts.concurrency ?? CONCURRENCY, async (item) => {
+      if (stopped()) {
+        item.status = "skipped";
+        item.error = stopReason ?? "Stopped before it started.";
         return save();
       }
-
-      if (opts.signal?.aborted) throw new Error("Stopped before it started.");
-      // Throws once the next clip would pass the hard stop; nothing is submitted.
-      const hold = opts.budget.reserve(perClip);
-      item.status = "generating";
-      await save();
-      let result: MischiefResult;
-      let lastJob: VideoJob | undefined;
+      const name = fileName(item.product);
       try {
-        result = await generate(
-          { image: `data:image/jpeg;base64,${Buffer.from(frame.jpeg).toString("base64")}`, prompt: item.prompt, duration, resolution },
-          // No stop signal here: a submitted clip is paid for, so it is always seen through.
-          { ...opts.clientOptions, onUpdate: (job) => { item.jobId = job.id; lastJob = job; } },
-        );
-      } catch (err) {
-        const job = (err as { job?: VideoJob }).job ?? lastJob;
-        if (!item.jobId) {
-          // Nothing submitted: give the estimate back.
-          hold.release();
-        } else if (job && (job.status === "failed" || job.status === "cancelled" || job.status === "expired")) {
-          // The job ended without a clip: count what OpenRouter reports, otherwise nothing.
-          hold.settle(job.usage?.cost ?? 0);
-        } else {
-          // Timed out (may still finish and bill) or completed and then the download failed
-          // (billed): the clip counts against the hard stop.
-          const cost = job?.status === "completed" && typeof job.usage?.cost === "number" ? job.usage.cost : null;
-          hold.settle(cost);
-          if (job?.status === "completed") {
-            item.costUsd = cost ?? item.estimatedCostUsd;
-            item.costIsEstimate = cost === null;
+        item.status = "framing";
+        await save();
+        const frame = await toWideFrame(await getImage(item.product.imageUrl!), { resolution, fill });
+        item.frame = `${name}.jpg`;
+        item.fill = frame.fill;
+        await writeFile(join(dir, item.frame), frame.jpeg);
+
+        if (opts.dryRun) {
+          item.status = "framed";
+          return save();
+        }
+
+        if (stopped()) throw new Stopped(stopReason ?? "Stopped before it started.");
+        // Throws once the next clip would pass the hard stop; nothing is submitted.
+        const hold = opts.budget.reserve(perClip, batch ?? undefined);
+        item.status = "generating";
+        await save();
+        let result!: Pick<MischiefResult, "job" | "video" | "costUsd" | "wallTimeMs">;
+        let lastJob: VideoJob | undefined;
+        try {
+          result = await generate(
+            { image: `data:image/jpeg;base64,${Buffer.from(frame.jpeg).toString("base64")}`, prompt: item.prompt, duration, resolution },
+            // No stop signal here: a submitted clip is paid for, so it is always seen through.
+            { ...opts.clientOptions, onUpdate: (job) => { item.jobId = job.id; lastJob = job; } },
+          );
+        } catch (err) {
+          let failure: unknown = err;
+          // A poll or download failure: the job exists and may be billed, so finish it by id
+          // instead of submitting again. resume() never pays twice.
+          const job = resumableJob(err);
+          if (job) {
+            try {
+              result = await resumeJob(job, opts.clientOptions);
+              failure = null;
+            } catch (again) {
+              failure = again;
+            }
+          }
+          if (failure !== null) {
+            if (!item.jobId) hold.release();
+            // Releases the estimate when nothing was billed (rejected submit, job failed), keeps it otherwise.
+            else hold.fail(failure);
+            if (shouldStopBatch(failure)) stopReason = `Stopped: ${(failure as Error).message}`;
+            // Completed and then the download failed: it was billed, so show what it cost.
+            const last = resumableJob(failure) ?? lastJob;
+            if (last?.status === "completed") {
+              const cost = typeof last.usage?.cost === "number" ? last.usage.cost : null;
+              item.costUsd = cost ?? item.estimatedCostUsd;
+              item.costIsEstimate = cost === null;
+            }
+            throw failure;
           }
         }
-        throw err;
+        hold.settle(result.costUsd);
+        item.jobId = result.job.id;
+        // Record the cost before writing, so a failed write still shows what the clip cost.
+        item.costUsd = result.costUsd ?? item.estimatedCostUsd;
+        item.costIsEstimate = result.costUsd === null;
+        item.wallTimeMs = result.wallTimeMs;
+        item.video = `${name}.mp4`;
+        await writeFile(join(dir, item.video), result.video);
+        item.status = "done";
+      } catch (err) {
+        item.status = err instanceof Stopped || (opts.signal?.aborted && !item.jobId) ? "skipped" : "failed";
+        item.error = (err as Error).message;
       }
-      hold.settle(result.costUsd);
-      item.jobId = result.job.id;
-      // Record the cost before writing, so a failed write still shows what the clip cost.
-      item.costUsd = result.costUsd ?? result.estimatedCostUsd;
-      item.costIsEstimate = result.costUsd === null;
-      item.wallTimeMs = result.wallTimeMs;
-      item.video = `${name}.mp4`;
-      await writeFile(join(dir, item.video), result.video);
-      item.status = "done";
-    } catch (err) {
-      item.status = opts.signal?.aborted && !item.jobId ? "skipped" : "failed";
-      item.error = (err as Error).message;
-    }
-    return save();
-  });
+      return save();
+    });
+  } finally {
+    // Give back the approved spend the wall did not use (stopped, failed to frame, ...).
+    batch?.close();
+  }
 
   manifest.finishedAt = now().toISOString();
   manifest.totals.wallTimeMs = Date.now() - started;
@@ -239,6 +263,9 @@ export async function runWall(opts: WallOptions): Promise<WallManifest> {
   await writing;
   return manifest;
 }
+
+/** Thrown for a clip the wall stopped before submitting, so it is listed as stopped, not failed. */
+class Stopped extends Error {}
 
 function recount(m: WallManifest) {
   const t = m.totals;

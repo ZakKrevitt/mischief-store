@@ -44,7 +44,8 @@ Motion prompts should keep the product whole and the camera steady: big camera m
 ## Spend guards (wall.ts, server.ts)
 
 - `priceWall()` prices a wall before anything runs. The server answers `409 { needsConfirm }` when the session would pass $5 and the request lacks `confirmed: true`, and `400` when it would pass $20.
-- `runWall()` calls `budget.approve(total)` once, then `budget.reserve(estimate)` before each submit. A clip that fails before submitting releases its hold; one that fails after submitting keeps the estimate counted, since it may be billed.
+- `runWall()` calls `budget.approve(total)` once for the wall, `budget.reserve(estimate, batch)` before each submit, and `batch.close()` at the end to give back unused spend. A clip that fails before submitting releases its hold. A poll or download failure is finished with `resume(job)`, never submitted again. Otherwise `hold.fail(err)` releases or keeps the estimate by `billingOutcome(err)`. A 401, 402 or 403 on submit stops the rest of the wall.
+- `src/mischief.ts` is copied byte for byte from mischief-template main. Change it there, then copy it here.
 - One budget per server process, so several walls in one session cannot add up past $20. Restarting the server starts a new session.
 - At most 3 clips at once (`mapWithConcurrency`). Stop skips clips that have not been submitted; submitted clips are always polled to the end and saved, because they are paid for.
 - Never retry a submit. The client retries polls and downloads only.

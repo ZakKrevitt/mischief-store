@@ -97,14 +97,15 @@ function fakeGenerate(opts: { failFor?: number[]; failKind?: FailKind; cost?: nu
     if (opts.failFor?.includes(n)) {
       const kind = opts.failKind ?? "failed";
       if (kind === "failed") {
-        throw new MischiefError(`Job gen-${n} failed: provider error`, undefined, undefined, { id: `gen-${n}`, polling_url: "", status: "failed" } as any);
+        throw new MischiefError(`Job gen-${n} failed: provider error`, undefined, undefined, { id: `gen-${n}`, polling_url: "", status: "failed" } as any, "job");
       }
       if (kind === "timeout") {
-        throw new MischiefError(`Timed out waiting for job gen-${n}.`, undefined, undefined, { id: `gen-${n}`, polling_url: "", status: "in_progress" } as any);
+        throw new MischiefError(`Timed out waiting for job gen-${n}.`, undefined, undefined, { id: `gen-${n}`, polling_url: "", status: "in_progress" } as any, "poll");
       }
       // Completed and billed, then the download broke.
-      clientOpts.onUpdate?.({ id: `gen-${n}`, status: "completed", polling_url: "", usage: { cost: 0.016 } });
-      throw new MischiefError("OpenRouter 502 on GET /content");
+      const done = { id: `gen-${n}`, status: "completed", polling_url: "", usage: { cost: 0.016 } };
+      clientOpts.onUpdate?.(done);
+      throw new MischiefError("OpenRouter 502 on GET /content", 502, undefined, done as any, "download");
     }
     return {
       job: { id: `gen-${n}`, polling_url: "", status: "completed" },
@@ -281,8 +282,34 @@ test("a failed clip is reported and the rest of the wall still finishes", async 
   await rm(mediaDir, { recursive: true, maxRetries: 5 });
 });
 
-test("a timed-out clip stays counted, and a clip that was billed but not downloaded shows its cost", async () => {
-  for (const [kind, spent, itemCost] of [["timeout", 0.045, null], ["download", 0.046, 0.016]] as const) {
+test("a poll or download failure is resumed by job id, never submitted again", async () => {
+  for (const kind of ["timeout", "download"] as const) {
+    const mediaDir = await tempMedia();
+    const fake = fakeGenerate({ failFor: [2], failKind: kind });
+    const resumed: string[] = [];
+    const manifest = await runWall({
+      origin: "https://shop.test",
+      products: [1, 2, 3].map((id) => product(id)),
+      promptTemplate: "Turntable",
+      budget: createBudget(),
+      mediaDir,
+      concurrency: 1,
+      generate: fake.generate as any,
+      resume: (async (job: any) => {
+        resumed.push(job.id);
+        return { job: { ...job, status: "completed" }, video: new Uint8Array([0, 0, 0, 24]), costUsd: 0.015, wallTimeMs: 30_000 };
+      }) as any,
+      fetchImage: async () => studioPhoto(),
+    });
+    assert.equal(manifest.totals.done, 3, kind);
+    assert.deepEqual(resumed, ["gen-2"], kind);
+    assert.equal(fake.requests.length, 3, kind);
+    await rm(mediaDir, { recursive: true, maxRetries: 5 });
+  }
+});
+
+test("when resuming fails too, the clip stays counted, and a billed clip shows its cost", async () => {
+  for (const [kind, itemCost] of [["timeout", null], ["download", 0.016]] as const) {
     const mediaDir = await tempMedia();
     const fake = fakeGenerate({ failFor: [2], failKind: kind });
     const budget = createBudget();
@@ -294,13 +321,44 @@ test("a timed-out clip stays counted, and a clip that was billed but not downloa
       mediaDir,
       concurrency: 1,
       generate: fake.generate as any,
+      resume: (async (job: any) => {
+        throw new MischiefError("still down", 503, undefined, job, kind === "timeout" ? "poll" : "download");
+      }) as any,
       fetchImage: async () => studioPhoto(),
     });
     assert.equal(manifest.totals.failed, 1, kind);
-    assert.equal(budget.spentUsd, spent, kind);
+    // May have been billed: the estimate stays counted against the hard stop.
+    assert.equal(budget.spentUsd, 0.045, kind);
+    assert.equal(budget.committedUsd, 0, kind);
     assert.equal(manifest.items[1]!.costUsd, itemCost, kind);
     await rm(mediaDir, { recursive: true, maxRetries: 5 });
   }
+});
+
+test("a bad key stops the rest of the wall and gives back its approved spend", async () => {
+  const mediaDir = await tempMedia();
+  let submits = 0;
+  const budget = createBudget();
+  const manifest = await runWall({
+    origin: "https://shop.test",
+    products: [1, 2, 3, 4].map((id) => product(id)),
+    promptTemplate: "Turntable",
+    budget,
+    mediaDir,
+    concurrency: 1,
+    generate: (async () => {
+      submits++;
+      throw new MischiefError("OpenRouter 401 on POST /api/v1/videos: invalid key", 401, undefined, undefined, "submit");
+    }) as any,
+    fetchImage: async () => studioPhoto(),
+  });
+  assert.equal(submits, 1);
+  assert.equal(manifest.totals.failed, 1);
+  assert.equal(manifest.totals.skipped, 3);
+  assert.match(manifest.items[3]!.error!, /401/);
+  assert.equal(budget.spentUsd, 0);
+  assert.equal(budget.committedUsd, 0);
+  await rm(mediaDir, { recursive: true, maxRetries: 5 });
 });
 
 test("a wall over $5 needs confirmation, and nothing is submitted without it", async () => {
@@ -494,8 +552,9 @@ test("server: asks for confirmation above $5 and refuses past $20", async () => 
     assert.equal(fake.requests.length, 0);
 
     // Earlier walls this session already spent $15: another $6 would pass $20.
-    await budget.approve(15);
-    budget.reserve(15).settle(15);
+    const earlier = await budget.approve(15);
+    budget.reserve(15, earlier).settle(15);
+    earlier.close();
     const again = await call("/api/walls", { store: "shop.test", productIds: ids, prompt: "x", duration: 5, resolution: "720p", confirmed: true });
     assert.equal(again.status, 400);
     assert.match(again.body.error, /hard stop/);
