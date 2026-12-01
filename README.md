@@ -50,7 +50,7 @@ npm run test-run -- greenstalkgarden.com --prompt "Slow push in on the {title}" 
 scripts/run-demo.sh                                                # the 16-product wall at the top of this page
 ```
 
-It writes one `.jpg` first frame and one `.mp4` per product, `manifest.json` with the prompt, cost and wall time of each, and `wall.gif` (the loops tiled into one GIF) when ffmpeg is installed. `npm run wall-gif -- media/<store>/<id>` rebuilds the GIF.
+It writes one `.jpg` first frame and one `.mp4` per product, `manifest.json` with the prompt, cost and wall time of each, and `wall.gif` (the loops tiled into one GIF) when ffmpeg is installed. `npm run wall-gif -- media/<store>/<id>` rebuilds the GIF. GitHub only shows GIFs up to 10 MB inline, so a bigger one is redone with smaller tiles and fewer frames until it fits.
 
 ## Square and tall product photos
 
