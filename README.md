@@ -2,7 +2,7 @@
 
 Paste a Shopify store address and get a wall of looping product videos, made with [tbc/mischief-1](https://openrouter.ai/tbc/mischief-1) on OpenRouter, with what each loop cost. A wall of 12 products is 18 cents at 480p.
 
-<!-- Hero wall GIF goes here after the first paid run: media/<store>/<id>/wall.gif -->
+![A wall of 16 GreenStalk product loops](docs/wall.gif)
 
 ## Copy for AI
 
