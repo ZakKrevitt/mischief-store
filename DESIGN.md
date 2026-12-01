@@ -1,6 +1,6 @@
 # Design
 
-The page (`public/`) is one working screen. Visitor mode: Operate. The person pastes a store, picks products, picks a motion, approves the price, and watches the wall fill in.
+The page (`public/`) is one working screen. Visitor mode: Operate. The person pastes a store, picks products, picks a motion, sees the price, and watches the wall fill in.
 
 ## Direction
 
@@ -25,4 +25,3 @@ System UI sans in two weights, tabular numbers for every price and time, square 
 - Decision order: store (top bar), products (on the sheet: the whole frame is the checkbox), motion preset and prompt, square and tall photo fill, length and quality, then the price and the action.
 - States: empty (one line of purpose and past walls), loading (the Load button says "Loading products"), error (the store's problem in plain words, input kept), picking, running (frames go from grey to framing to animating to looping, without moving), done (the wall with totals), failed clip (marked on its frame with the reason).
 - Phones: the sheet comes first, settings below, and the price with both buttons docked to the bottom of the screen.
-- Above $5 for the session, a dialog names the amount with Cancel first and "Spend $X and animate" last.

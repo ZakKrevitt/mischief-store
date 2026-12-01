@@ -2,9 +2,9 @@
  * The web app: a small local server with no framework. It serves public/, a JSON API, and
  * the clips in media/.
  *
- *   GET  /api/config                     presets, spend guards, whether a key is set
+ *   GET  /api/config                     presets, whether a key is set
  *   GET  /api/products?store=...         read a store's products.json
- *   POST /api/walls                      start a wall (priced and guarded first)
+ *   POST /api/walls                      start a wall (priced first)
  *   GET  /api/walls                      past walls, newest first
  *   GET  /api/walls/:store/:id           one wall's manifest (the page polls this)
  *   POST /api/walls/:store/:id/stop      stop submitting new clips
@@ -17,17 +17,14 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { createReadStream, existsSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { extname, join, normalize, resolve, sep } from "node:path";
-import { createBudget, MischiefError, DURATIONS, RESOLUTIONS, type Duration, type Resolution } from "../mischief.ts";
+import { MischiefError, DURATIONS, RESOLUTIONS, type Duration, type Resolution } from "../mischief.ts";
 import type { Fill } from "./canvas.ts";
 import { PRESETS } from "./prompts.ts";
 import { fetchProducts, parseStoreUrl, StoreError, type Product } from "./shopify.ts";
 import {
   CONCURRENCY,
-  CONFIRM_ABOVE_USD,
-  HARD_STOP_USD,
   priceWall,
   runWall,
-  type Budget,
   type WallManifest,
   type WallOptions,
 } from "./wall.ts";
@@ -35,8 +32,6 @@ import {
 export interface ServerOptions {
   mediaDir?: string;
   publicDir?: string;
-  /** One budget for the whole server session, so several walls cannot add up past the hard stop. */
-  budget?: Budget;
   /** Injected in tests. */
   fetchProducts?: typeof fetchProducts;
   wallOverrides?: Partial<WallOptions>;
@@ -59,11 +54,6 @@ export function createApp(opts: ServerOptions = {}) {
   const publicDir = resolve(opts.publicDir ?? "public");
   const readProducts = opts.fetchProducts ?? fetchProducts;
   const hasKey = opts.hasKey ?? (() => Boolean(process.env.OPENROUTER_API_KEY));
-  // The confirm step lives in the page: POST /api/walls answers 409 until it is sent again with
-  // confirmed: true, so by the time a wall reaches the budget it has been confirmed.
-  // The budget still enforces the hard stop on every clip.
-  const budget =
-    opts.budget ?? createBudget({ confirmAboveUsd: CONFIRM_ABOVE_USD, hardStopUsd: HARD_STOP_USD, confirm: () => true });
   const catalogue = new Map<string, { origin: string; collection: string | null; products: Product[] }>();
   const running = new Map<string, { controller: AbortController; manifest: WallManifest | null }>();
 
@@ -81,10 +71,7 @@ export function createApp(opts: ServerOptions = {}) {
         presets: PRESETS,
         durations: DURATIONS,
         resolutions: RESOLUTIONS,
-        confirmAboveUsd: CONFIRM_ABOVE_USD,
-        hardStopUsd: HARD_STOP_USD,
         concurrency: CONCURRENCY,
-        spentUsd: budget.spentUsd,
         hasKey: hasKey(),
       });
     }
@@ -120,20 +107,6 @@ export function createApp(opts: ServerOptions = {}) {
       if (products.length === 0) return json(res, 400, { error: "Pick at least one product." });
 
       const price = priceWall(products, duration, resolution);
-      if (!dryRun) {
-        // Walls still running have approved spend that is not reserved yet; count it too.
-        const after = budget.spentUsd + budget.committedUsd + price.totalUsd;
-        if (after > HARD_STOP_USD) {
-          return json(res, 400, {
-            error: `This wall would bring this session to $${after.toFixed(2)}, past the $${HARD_STOP_USD} hard stop. Pick fewer products, or use 480p or 3 s clips.`,
-            ...price,
-          });
-        }
-        if (after > CONFIRM_ABOVE_USD && body.confirmed !== true) {
-          return json(res, 409, { ...price, needsConfirm: true, sessionTotalUsd: round(after) });
-        }
-      }
-
       const controller = new AbortController();
       let resolveStarted!: (m: WallManifest) => void;
       let rejectStarted!: (e: unknown) => void;
@@ -149,7 +122,6 @@ export function createApp(opts: ServerOptions = {}) {
         fill,
         dryRun,
         mediaDir,
-        budget,
         signal: controller.signal,
         ...opts.wallOverrides,
         onUpdate: (m) => {
@@ -211,7 +183,7 @@ export function createApp(opts: ServerOptions = {}) {
       else res.end();
     });
   });
-  return { server, budget };
+  return { server };
 }
 
 /** Same store pasted two ways ("allbirds.com", "https://www.allbirds.com/") is one catalogue. */
@@ -326,8 +298,4 @@ async function readJson(req: IncomingMessage): Promise<any> {
 function clampInt(value: string | null, min: number, max: number, fallback: number): number {
   const n = Number(value);
   return Number.isInteger(n) ? Math.max(min, Math.min(max, n)) : fallback;
-}
-
-function round(usd: number): number {
-  return Math.round(usd * 10_000) / 10_000;
 }

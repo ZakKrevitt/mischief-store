@@ -16,7 +16,7 @@ sides with the photo's own border colour for studio shots, or a blurred copy for
 The API is async: POST /api/v1/videos, poll the polling_url until completed, then download
 /api/v1/videos/{id}/content?index=0.
 Read the key from OPENROUTER_API_KEY in .env and never hardcode it.
-Price the whole wall before submitting anything. Ask the user to confirm above $5, refuse to pass
-$20, and run at most 3 clips at once. Never retry a submit automatically.
+Price the whole wall before submitting anything, and run at most 3 clips at once. Never retry a
+submit automatically.
 Show the cost and wall time of every clip and the total.
 ```

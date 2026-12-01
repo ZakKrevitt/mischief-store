@@ -27,6 +27,6 @@ It reads any public Shopify store's products.json, so there is no upload or setu
 ## Constraints
 
 - mischief outputs 16:9 only, 3 or 5 seconds, 480p or 720p, and needs a prompt on every clip.
-- Spend guards: confirm above $5, hard stop at $20, at most 3 clips at once.
+- At most 3 clips at once.
 - The only secret is OPENROUTER_API_KEY in a local .env.
 - Product photos belong to the store. The kit shows them; it does not claim them.

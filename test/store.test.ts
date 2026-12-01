@@ -8,7 +8,7 @@ import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { request as httpRequest } from "node:http";
 import sharp from "sharp";
-import { createBudget, MischiefError, type MischiefRequest, type MischiefResult } from "../src/mischief.ts";
+import { billingOutcome, MischiefError, type MischiefRequest, type MischiefResult } from "../src/mischief.ts";
 import { borderStats, toWideFrame } from "../src/app/canvas.ts";
 import { cleanTitle, fillPrompt, PRESETS } from "../src/app/prompts.ts";
 import { fetchProducts, parseStoreUrl, sizedImageUrl, StoreError, type Product } from "../src/app/shopify.ts";
@@ -229,7 +229,6 @@ test("runWall frames, animates and prices every product, 3 at a time", async () 
     origin: "https://shop.test",
     products,
     promptTemplate: "Slow push in on the {title}",
-    budget: createBudget(),
     mediaDir,
     generate: fake.generate as any,
     fetchImage: async () => photo,
@@ -262,12 +261,10 @@ test("runWall frames, animates and prices every product, 3 at a time", async () 
 test("a failed clip is reported and the rest of the wall still finishes", async () => {
   const mediaDir = await tempMedia();
   const fake = fakeGenerate({ failFor: [2] });
-  const budget = createBudget();
   const manifest = await runWall({
     origin: "https://shop.test",
     products: [1, 2, 3].map((id) => product(id)),
     promptTemplate: "Turntable",
-    budget,
     mediaDir,
     concurrency: 1,
     generate: fake.generate as any,
@@ -276,9 +273,9 @@ test("a failed clip is reported and the rest of the wall still finishes", async 
   assert.equal(manifest.totals.done, 2);
   assert.equal(manifest.totals.failed, 1);
   assert.match(manifest.items[1]!.error!, /provider error/);
-  // The job failed without a clip and OpenRouter reported no cost, so its hold is released.
-  assert.equal(budget.spentUsd, 0.03);
+  // The job failed without a clip, so it is not billed and the total counts the two clips that ran.
   assert.equal(manifest.items[1]!.costUsd, null);
+  assert.equal(manifest.totals.costUsd, 0.03);
   await rm(mediaDir, { recursive: true, maxRetries: 5 });
 });
 
@@ -291,7 +288,6 @@ test("a poll or download failure is resumed by job id, never submitted again", a
       origin: "https://shop.test",
       products: [1, 2, 3].map((id) => product(id)),
       promptTemplate: "Turntable",
-      budget: createBudget(),
       mediaDir,
       concurrency: 1,
       generate: fake.generate as any,
@@ -308,51 +304,47 @@ test("a poll or download failure is resumed by job id, never submitted again", a
   }
 });
 
-test("when resuming fails too, the clip stays counted, and a billed clip shows its cost", async () => {
+test("when resuming fails too, the clip fails, and a billed clip shows its cost", async () => {
   for (const [kind, itemCost] of [["timeout", null], ["download", 0.016]] as const) {
     const mediaDir = await tempMedia();
     const fake = fakeGenerate({ failFor: [2], failKind: kind });
-    const budget = createBudget();
+    let resumeError: MischiefError | undefined;
     const manifest = await runWall({
       origin: "https://shop.test",
       products: [1, 2, 3].map((id) => product(id)),
       promptTemplate: "Turntable",
-      budget,
       mediaDir,
       concurrency: 1,
       generate: fake.generate as any,
       resume: (async (job: any) => {
-        throw new MischiefError("still down", 503, undefined, job, kind === "timeout" ? "poll" : "download");
+        throw (resumeError = new MischiefError("still down", 503, undefined, job, kind === "timeout" ? "poll" : "download"));
       }) as any,
       fetchImage: async () => studioPhoto(),
     });
     assert.equal(manifest.totals.failed, 1, kind);
-    // May have been billed: the estimate stays counted against the hard stop.
-    assert.equal(budget.spentUsd, 0.045, kind);
-    assert.equal(budget.committedUsd, 0, kind);
+    assert.equal(billingOutcome(resumeError), "may_be_billed", kind);
     assert.equal(manifest.items[1]!.costUsd, itemCost, kind);
     await rm(mediaDir, { recursive: true, maxRetries: 5 });
   }
 });
 
-test("a submit that fails with a 5xx may have started a job, so its estimate stays counted", async () => {
-  for (const [status, spent] of [[502, 0.015], [400, 0]] as const) {
+test("a submit that fails with a 5xx may have started a job; a 4xx did not", async () => {
+  for (const [status, outcome] of [[502, "may_be_billed"], [400, "not_billed"]] as const) {
     const mediaDir = await tempMedia();
-    const budget = createBudget();
+    const err = new MischiefError(`OpenRouter ${status} on POST /api/v1/videos`, status, undefined, undefined, "submit");
     const manifest = await runWall({
       origin: "https://shop.test",
       products: [product(1)],
       promptTemplate: "Turntable",
-      budget,
       mediaDir,
       generate: (async () => {
-        throw new MischiefError(`OpenRouter ${status} on POST /api/v1/videos`, status, undefined, undefined, "submit");
+        throw err;
       }) as any,
       fetchImage: async () => studioPhoto(),
     });
     assert.equal(manifest.totals.failed, 1, String(status));
-    assert.equal(budget.spentUsd, spent, String(status));
-    assert.equal(budget.committedUsd, 0, String(status));
+    assert.equal(billingOutcome(err), outcome, String(status));
+    assert.equal(manifest.items[0]!.costUsd, null, String(status));
     await rm(mediaDir, { recursive: true, maxRetries: 5 });
   }
 });
@@ -360,12 +352,10 @@ test("a submit that fails with a 5xx may have started a job, so its estimate sta
 test("three server errors in a row stop the wall, so an outage cannot keep billing", async () => {
   const mediaDir = await tempMedia();
   let submits = 0;
-  const budget = createBudget();
   const manifest = await runWall({
     origin: "https://shop.test",
     products: [1, 2, 3, 4, 5, 6].map((id) => product(id)),
     promptTemplate: "Turntable",
-    budget,
     mediaDir,
     concurrency: 1,
     generate: (async () => {
@@ -378,21 +368,16 @@ test("three server errors in a row stop the wall, so an outage cannot keep billi
   assert.equal(manifest.totals.failed, 3);
   assert.equal(manifest.totals.skipped, 3);
   assert.match(manifest.items[5]!.error!, /502/);
-  // Each 502 may have started a job, so all three estimates stay counted; the rest is given back.
-  assert.equal(budget.spentUsd, 0.045);
-  assert.equal(budget.committedUsd, 0);
   await rm(mediaDir, { recursive: true, maxRetries: 5 });
 });
 
-test("a bad key stops the rest of the wall and gives back its approved spend", async () => {
+test("a bad key stops the rest of the wall", async () => {
   const mediaDir = await tempMedia();
   let submits = 0;
-  const budget = createBudget();
   const manifest = await runWall({
     origin: "https://shop.test",
     products: [1, 2, 3, 4].map((id) => product(id)),
     promptTemplate: "Turntable",
-    budget,
     mediaDir,
     concurrency: 1,
     generate: (async () => {
@@ -405,40 +390,12 @@ test("a bad key stops the rest of the wall and gives back its approved spend", a
   assert.equal(manifest.totals.failed, 1);
   assert.equal(manifest.totals.skipped, 3);
   assert.match(manifest.items[3]!.error!, /401/);
-  assert.equal(budget.spentUsd, 0);
-  assert.equal(budget.committedUsd, 0);
   await rm(mediaDir, { recursive: true, maxRetries: 5 });
 });
 
-test("a wall over $5 needs confirmation, and nothing is submitted without it", async () => {
-  const mediaDir = await tempMedia();
-  const fake = fakeGenerate();
-  const products = Array.from({ length: 120 }, (_, i) => product(i + 1));
-  const price = priceWall(products, 5, "720p");
-  assert.equal(price.totalUsd, 6);
-  assert.equal(price.needsConfirm, true);
-  await assert.rejects(
-    runWall({ origin: "https://shop.test", products, promptTemplate: "x", duration: 5, resolution: "720p", budget: createBudget({ confirm: () => false }), mediaDir, generate: fake.generate as any, fetchImage: async () => studioPhoto() }),
-    /not confirmed/,
-  );
-  assert.equal(fake.requests.length, 0);
-  await rm(mediaDir, { recursive: true, maxRetries: 5 });
-});
-
-test("the $20 hard stop holds across walls in one session", async () => {
-  const mediaDir = await tempMedia();
-  const fake = fakeGenerate({ cost: 0.05 });
-  const budget = createBudget({ confirm: () => true });
-  const products = Array.from({ length: 250 }, (_, i) => product(i + 1));
-  const photo = await studioPhoto(200);
-  const base = { origin: "https://shop.test", promptTemplate: "x", duration: 5 as const, resolution: "720p" as const, budget, mediaDir, generate: fake.generate as any, fetchImage: async () => photo };
-  // 250 clips at $0.05 is $12.50: allowed.
-  await runWall({ ...base, products, concurrency: 10 });
-  assert.equal(budget.spentUsd, 12.5);
-  // Another 250 would make $25: refused before any submit.
-  await assert.rejects(runWall({ ...base, products, now: () => new Date(Date.now() + 1000) }), /hard stop/);
-  assert.equal(fake.requests.length, 250);
-  await rm(mediaDir, { recursive: true, maxRetries: 5 });
+test("priceWall prices the clips with a photo", () => {
+  const products = [...Array.from({ length: 120 }, (_, i) => product(i + 1)), product(121, false)];
+  assert.deepEqual(priceWall(products, 5, "720p"), { clips: 120, perClipUsd: 0.05, totalUsd: 6 });
 });
 
 test("a dry run frames every photo and submits nothing", async () => {
@@ -448,7 +405,6 @@ test("a dry run frames every photo and submits nothing", async () => {
     origin: "https://shop.test",
     products: [product(1), product(2)],
     promptTemplate: "x",
-    budget: createBudget({ hardStopUsd: 0 }),
     dryRun: true,
     mediaDir,
     generate: fake.generate as any,
@@ -464,14 +420,14 @@ test("two walls started in the same second get their own folders", async () => {
   const mediaDir = await tempMedia();
   const at = () => new Date("2026-12-01T10:00:00Z");
   const base = { origin: "https://shop.test", products: [product(1)], promptTemplate: "x", dryRun: true, mediaDir, now: at, fetchImage: async () => studioPhoto(200) };
-  const [a, b] = await Promise.all([runWall({ ...base, budget: createBudget() }), runWall({ ...base, budget: createBudget() })]);
+  const [a, b] = await Promise.all([runWall(base), runWall(base)]);
   assert.deepEqual([a.id, b.id].sort(), ["20261201-100000", "20261201-100000-2"]);
   await rm(mediaDir, { recursive: true, maxRetries: 5 });
 });
 
 test("a wall needs a prompt", async () => {
   await assert.rejects(
-    runWall({ origin: "https://shop.test", products: [product(1)], promptTemplate: "  ", budget: createBudget(), mediaDir: await tempMedia() }),
+    runWall({ origin: "https://shop.test", products: [product(1)], promptTemplate: "  ", mediaDir: await tempMedia() }),
     /prompt is required/,
   );
 });
@@ -484,7 +440,6 @@ test("stopping a wall skips the clips that have not started", async () => {
     origin: "https://shop.test",
     products: [1, 2, 3, 4, 5, 6].map((id) => product(id)),
     promptTemplate: "x",
-    budget: createBudget(),
     mediaDir,
     concurrency: 2,
     signal: controller.signal,
@@ -508,12 +463,12 @@ async function startServer(opts: { hasKey?: boolean } = {}) {
   const mediaDir = await tempMedia();
   const fake = fakeGenerate();
   const photo = await studioPhoto(200);
-  const { server, budget } = createApp({
+  const { server } = createApp({
     mediaDir,
     publicDir: join(import.meta.dirname, "..", "public"),
     hasKey: () => opts.hasKey ?? true,
     fetchProducts: (store, o) => fetchProducts(store, { ...o, fetch: fakeShop(400).fetchImpl }),
-    // A wide concurrency keeps the 250-clip tests fast; the real limit of 3 is tested on runWall.
+    // A wide concurrency keeps the server tests fast; the real limit of 3 is tested on runWall.
     wallOverrides: { generate: fake.generate as any, fetchImage: async () => photo, concurrency: 25 },
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -526,7 +481,7 @@ async function startServer(opts: { hasKey?: boolean } = {}) {
     server.close();
     await rm(mediaDir, { recursive: true, maxRetries: 5 });
   };
-  return { call, close, fake, budget, base };
+  return { call, close, fake, base };
 }
 
 /** A raw request, so a test can set Host and Origin the way a hostile page or DNS rebinding would. */
@@ -558,8 +513,6 @@ test("server: load a store, run a wall, serve its clips", async () => {
   try {
     const config = await call("/api/config");
     assert.equal(config.body.hasKey, true);
-    assert.equal(config.body.confirmAboveUsd, 5);
-    assert.equal(config.body.hardStopUsd, 20);
     assert.equal(config.body.concurrency, 3);
 
     const products = await call("/api/products?store=shop.test&limit=20");
@@ -581,32 +534,6 @@ test("server: load a store, run a wall, serve its clips", async () => {
     const full = await call(`/media/${wall.store}/${wall.id}/${clip}`);
     assert.equal(full.status, 200);
     assert.equal(full.headers.get("content-type"), "video/mp4");
-
-    const spent = await call("/api/config");
-    assert.equal(spent.body.spentUsd, 0.045);
-  } finally {
-    await close();
-  }
-});
-
-test("server: asks for confirmation above $5 and refuses past $20", async () => {
-  const { call, close, fake, budget } = await startServer();
-  try {
-    await call("/api/products?store=shop.test&limit=250");
-    const ids = Array.from({ length: 120 }, (_, i) => i + 1);
-    const ask = await call("/api/walls", { store: "shop.test", productIds: ids, prompt: "x", duration: 5, resolution: "720p" });
-    assert.equal(ask.status, 409);
-    assert.equal(ask.body.needsConfirm, true);
-    assert.equal(ask.body.totalUsd, 6);
-    assert.equal(fake.requests.length, 0);
-
-    // Earlier walls this session already spent $15: another $6 would pass $20.
-    const earlier = await budget.approve(15);
-    budget.reserve(15, earlier).settle(15);
-    earlier.close();
-    const again = await call("/api/walls", { store: "shop.test", productIds: ids, prompt: "x", duration: 5, resolution: "720p", confirmed: true });
-    assert.equal(again.status, 400);
-    assert.match(again.body.error, /hard stop/);
   } finally {
     await close();
   }
@@ -658,7 +585,7 @@ test("server: refuses requests from other sites, so a web page cannot spend the 
   try {
     const { body: cat } = await call("/api/products?store=shop.example.com&limit=2");
     const port = new URL(base).port;
-    const wall = JSON.stringify({ store: "shop.example.com", productIds: cat.products.map((p: Product) => p.id), prompt: "x", confirmed: true });
+    const wall = JSON.stringify({ store: "shop.example.com", productIds: cat.products.map((p: Product) => p.id), prompt: "x" });
 
     // The attack: a page elsewhere posts text/plain (no preflight) with its own Origin.
     const crossSite = await rawRequest(base, { method: "POST", path: "/api/walls", headers: { Host: `localhost:${port}`, Origin: "https://evil.example", "Content-Type": "text/plain" }, body: wall });

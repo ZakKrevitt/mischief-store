@@ -17,7 +17,6 @@
              placeholder="Paste a Shopify store, e.g. greenstalkgarden.com or a /collections/ link" required>
       <button type="submit" class="secondary" id="load">Load products</button>
     </form>
-    <p class="spend" id="spend" aria-live="polite"></p>
   </header>
 
   <p class="notice" id="no-key" hidden>No OpenRouter key yet. You can load a store and preview frames for free. To animate, add <code>OPENROUTER_API_KEY</code> to <code>.env</code> and restart <code>npm run dev</code>.</p>
@@ -81,17 +80,6 @@
       </div>
     </section>
   </main>
-
-  <dialog id="confirm" aria-labelledby="confirm-title">
-    <form method="dialog">
-      <h2 id="confirm-title">Spend about <span id="confirm-amount"></span>?</h2>
-      <p id="confirm-body"></p>
-      <div class="dialog-actions">
-        <button value="cancel" class="secondary" autofocus>Cancel</button>
-        <button value="ok" class="primary" id="confirm-ok">Spend and animate</button>
-      </div>
-    </form>
-  </dialog>
 
   <script type="module" src="/app.js"></script>
 </body>
