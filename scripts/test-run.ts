@@ -6,6 +6,7 @@
  *   npm run test-run -- allbirds.com --dry-run                frames only, free, no key needed
  *   npm run test-run -- allbirds.com --prompt "Slow push in on the {title}" --duration 5 --resolution 720p
  *   npm run test-run -- allbirds.com --exclude some-handle,other-handle   leave products out
+ *   npm run test-run -- allbirds.com --handles one-handle,another-handle   exactly these products
  *
  * Writes media/<store>/<id>/: one .jpg first frame and one .mp4 per product, manifest.json with
  * cost and wall time per product, and wall.gif (a grid of the loops) when ffmpeg is installed.
@@ -35,6 +36,7 @@ const { values, positionals } = parseArgs({
     resolution: { type: "string", default: "480p" },
     fill: { type: "string", default: "auto" },
     exclude: { type: "string", default: "" },
+    handles: { type: "string", default: "" },
     "dry-run": { type: "boolean", default: false },
     yes: { type: "boolean", default: false },
   },
@@ -62,10 +64,16 @@ const resolution = values.resolution as Resolution;
 const fill = values.fill as Fill;
 const limit = Number(values.limit);
 
-const { origin, collection, products: all } = await fetchProducts(store, { limit: Math.max(limit * 2, limit + 10) });
+const { origin, collection, products: all } = await fetchProducts(store, { limit: values.handles ? 1000 : Math.max(limit * 2, limit + 10) });
 // --exclude handle1,handle2 leaves products out, for example ones whose photos show people.
 const excluded = new Set(values.exclude.split(",").map((h) => h.trim()).filter(Boolean));
-const products = all.filter((p) => p.imageUrl && !excluded.has(p.handle)).slice(0, limit);
+// --handles a,b,c picks exactly those products, in that order (for a curated demo wall).
+const wanted = values.handles.split(",").map((h) => h.trim()).filter(Boolean);
+const products = wanted.length
+  ? wanted.flatMap((h) => all.filter((p) => p.handle === h && p.imageUrl)).slice(0, limit)
+  : all.filter((p) => p.imageUrl && !excluded.has(p.handle)).slice(0, limit);
+const missing = wanted.filter((h) => !products.some((p) => p.handle === h));
+if (missing.length) console.warn(`Not found (or no photo): ${missing.join(", ")}`);
 const price = priceWall(products, duration, resolution);
 
 console.log(`${origin}${collection ? ` (collection ${collection})` : ""}: ${products.length} products with photos`);
