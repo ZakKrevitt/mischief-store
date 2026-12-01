@@ -6,8 +6,9 @@ import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
+import { request as httpRequest } from "node:http";
 import sharp from "sharp";
-import { createBudget, type MischiefRequest, type MischiefResult } from "../src/mischief.ts";
+import { createBudget, MischiefError, type MischiefRequest, type MischiefResult } from "../src/mischief.ts";
 import { borderStats, toWideFrame } from "../src/app/canvas.ts";
 import { cleanTitle, fillPrompt, PRESETS } from "../src/app/prompts.ts";
 import { fetchProducts, parseStoreUrl, sizedImageUrl, StoreError, type Product } from "../src/app/shopify.ts";
@@ -79,7 +80,9 @@ async function busyPhoto(width = 600, height = 800): Promise<Uint8Array> {
   return new Uint8Array(await sharp(Buffer.from(svg)).jpeg().toBuffer());
 }
 
-function fakeGenerate(opts: { failFor?: number[]; cost?: number | null; delayMs?: number } = {}) {
+type FailKind = "failed" | "timeout" | "download";
+
+function fakeGenerate(opts: { failFor?: number[]; failKind?: FailKind; cost?: number | null; delayMs?: number } = {}) {
   const requests: MischiefRequest[] = [];
   let inFlight = 0;
   let maxInFlight = 0;
@@ -91,7 +94,18 @@ function fakeGenerate(opts: { failFor?: number[]; cost?: number | null; delayMs?
     clientOpts.onUpdate?.({ id: `gen-${n}`, status: "pending", polling_url: "" });
     await new Promise((r) => setTimeout(r, opts.delayMs ?? 5));
     inFlight--;
-    if (opts.failFor?.includes(n)) throw new Error("Job failed: provider error");
+    if (opts.failFor?.includes(n)) {
+      const kind = opts.failKind ?? "failed";
+      if (kind === "failed") {
+        throw new MischiefError(`Job gen-${n} failed: provider error`, undefined, undefined, { id: `gen-${n}`, polling_url: "", status: "failed" } as any);
+      }
+      if (kind === "timeout") {
+        throw new MischiefError(`Timed out waiting for job gen-${n}.`, undefined, undefined, { id: `gen-${n}`, polling_url: "", status: "in_progress" } as any);
+      }
+      // Completed and billed, then the download broke.
+      clientOpts.onUpdate?.({ id: `gen-${n}`, status: "completed", polling_url: "", usage: { cost: 0.016 } });
+      throw new MischiefError("OpenRouter 502 on GET /content");
+    }
     return {
       job: { id: `gen-${n}`, polling_url: "", status: "completed" },
       video: new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112]),
@@ -261,9 +275,32 @@ test("a failed clip is reported and the rest of the wall still finishes", async 
   assert.equal(manifest.totals.done, 2);
   assert.equal(manifest.totals.failed, 1);
   assert.match(manifest.items[1]!.error!, /provider error/);
-  // The failed job was submitted, so its estimate stays counted: 2 x 0.015 + 0.015.
-  assert.equal(budget.spentUsd, 0.045);
+  // The job failed without a clip and OpenRouter reported no cost, so its hold is released.
+  assert.equal(budget.spentUsd, 0.03);
+  assert.equal(manifest.items[1]!.costUsd, null);
   await rm(mediaDir, { recursive: true, maxRetries: 5 });
+});
+
+test("a timed-out clip stays counted, and a clip that was billed but not downloaded shows its cost", async () => {
+  for (const [kind, spent, itemCost] of [["timeout", 0.045, null], ["download", 0.046, 0.016]] as const) {
+    const mediaDir = await tempMedia();
+    const fake = fakeGenerate({ failFor: [2], failKind: kind });
+    const budget = createBudget();
+    const manifest = await runWall({
+      origin: "https://shop.test",
+      products: [1, 2, 3].map((id) => product(id)),
+      promptTemplate: "Turntable",
+      budget,
+      mediaDir,
+      concurrency: 1,
+      generate: fake.generate as any,
+      fetchImage: async () => studioPhoto(),
+    });
+    assert.equal(manifest.totals.failed, 1, kind);
+    assert.equal(budget.spentUsd, spent, kind);
+    assert.equal(manifest.items[1]!.costUsd, itemCost, kind);
+    await rm(mediaDir, { recursive: true, maxRetries: 5 });
+  }
 });
 
 test("a wall over $5 needs confirmation, and nothing is submitted without it", async () => {
@@ -385,6 +422,20 @@ async function startServer(opts: { hasKey?: boolean } = {}) {
   return { call, close, fake, budget, base };
 }
 
+/** A raw request, so a test can set Host and Origin the way a hostile page or DNS rebinding would. */
+function rawRequest(base: string, opts: { method?: string; path: string; headers?: Record<string, string>; body?: string }) {
+  const { hostname, port } = new URL(base);
+  return new Promise<{ status: number; body: string }>((ok, fail) => {
+    const req = httpRequest({ hostname, port, method: opts.method ?? "GET", path: opts.path, headers: opts.headers }, (res) => {
+      let body = "";
+      res.on("data", (c) => (body += c));
+      res.on("end", () => ok({ status: res.statusCode ?? 0, body }));
+    });
+    req.on("error", fail);
+    req.end(opts.body);
+  });
+}
+
 async function waitForWall(call: (p: string) => Promise<any>, store: string, id: string) {
   let body: any;
   for (let i = 0; i < 500; i++) {
@@ -489,6 +540,38 @@ test("server: serves the page, ranges for Safari, and nothing outside its folder
     assert.equal((await fetch(`${base}/media/..%2F..%2Fpackage.json`)).status, 404);
     assert.equal((await fetch(`${base}/..%2Fpackage.json`)).status, 404);
     assert.equal((await call("/api/walls/shop.test/20260101-000000")).status, 404);
+  } finally {
+    await close();
+  }
+});
+
+test("server: refuses requests from other sites, so a web page cannot spend the key", async () => {
+  const { call, close, fake, base } = await startServer();
+  try {
+    const { body: cat } = await call("/api/products?store=shop.example.com&limit=2");
+    const port = new URL(base).port;
+    const wall = JSON.stringify({ store: "shop.example.com", productIds: cat.products.map((p: Product) => p.id), prompt: "x", confirmed: true });
+
+    // The attack: a page elsewhere posts text/plain (no preflight) with its own Origin.
+    const crossSite = await rawRequest(base, { method: "POST", path: "/api/walls", headers: { Host: `localhost:${port}`, Origin: "https://evil.example", "Content-Type": "text/plain" }, body: wall });
+    assert.equal(crossSite.status, 403);
+    // Same-origin text/plain is refused too: only JSON starts a wall.
+    const plain = await rawRequest(base, { method: "POST", path: "/api/walls", headers: { Host: `localhost:${port}`, "Content-Type": "text/plain" }, body: wall });
+    assert.equal(plain.status, 403);
+    // JSON with a foreign Origin.
+    const foreignJson = await rawRequest(base, { method: "POST", path: "/api/walls", headers: { Host: `127.0.0.1:${port}`, Origin: "http://evil.example:" + port, "Content-Type": "application/json" }, body: wall });
+    assert.equal(foreignJson.status, 403);
+    // DNS rebinding: the page's own name resolves to 127.0.0.1, so Host is foreign.
+    const rebound = await rawRequest(base, { path: "/api/config", headers: { Host: `evil.example:${port}` } });
+    assert.equal(rebound.status, 403);
+    assert.equal(fake.requests.length, 0);
+
+    // The app itself still works, with or without an Origin header.
+    const ok = await rawRequest(base, { method: "POST", path: "/api/walls", headers: { Host: `localhost:${port}`, Origin: `http://localhost:${port}`, "Content-Type": "application/json" }, body: JSON.stringify({ ...JSON.parse(wall), dryRun: true }) });
+    assert.equal(ok.status, 202);
+    const started = JSON.parse(ok.body);
+    await waitForWall(call, started.store, started.id);
+    assert.equal((await call("/api/config")).status, 200);
   } finally {
     await close();
   }

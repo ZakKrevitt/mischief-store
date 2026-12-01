@@ -161,7 +161,9 @@ function focusFrame(id) {
 function renderWall() {
   const m = state.wall;
   const t = m.totals;
-  const live = m.items.filter((i) => i.status !== "skipped" || i.frame);
+  // Products with no photo never join a wall; everything else stays on it, stopped ones too.
+  const live = m.items.filter((i) => i.product.imageUrl);
+  const stopped = live.filter((i) => i.status === "skipped").length;
   $("empty").hidden = true;
   $("sheet-title").textContent = `${host(m.origin)}, ${m.dryRun ? "frame preview" : "wall of loops"}`;
   const finished = live.filter((i) => ["done", "framed", "failed"].includes(i.status)).length;
@@ -169,7 +171,7 @@ function renderWall() {
     ? `${finished} of ${live.length} ${m.dryRun ? "framed" : "done"}, ${money(t.costUsd)} so far`
     : m.dryRun
       ? `${plural(t.done, "frame")} ready, nothing spent. These are the exact first frames mischief would get.`
-      : `${t.done} of ${live.length} done, ${money(t.costUsd)} total${t.wallTimeMs ? `, ${seconds(t.wallTimeMs)}` : ""}${t.failed ? `, ${t.failed} failed` : ""}`;
+      : `${t.done} of ${live.length} done, ${money(t.costUsd)} total${t.wallTimeMs ? `, ${seconds(t.wallTimeMs)}` : ""}${t.failed ? `, ${t.failed} failed` : ""}${stopped ? `, ${stopped} stopped` : ""}`;
   $("sheet-status").textContent = status;
   const actions = [];
   if (m.running) {
@@ -194,13 +196,15 @@ function renderWall() {
     } else if (item.product.imageUrl) {
       shot.append(el("img", { class: "raw", src: thumb(item.product.imageUrl), alt: "" }));
     }
-    const label = { queued: "Waiting", framing: "Framing", generating: "Animating", failed: "Failed", skipped: "Skipped", framed: item.fill === "none" ? "Already 16:9" : item.fill === "color" ? "Backdrop colour" : "Blurred photo" }[item.status];
+    const label = { queued: "Waiting", framing: "Framing", generating: "Animating", failed: "Failed", skipped: "Stopped", framed: item.fill === "none" ? "Already 16:9" : item.fill === "color" ? "Backdrop colour" : "Blurred photo" }[item.status];
     if (label) shot.append(el("span", { class: "state", text: label }));
-    const cost = item.status === "done" ? `${money(item.costUsd)} · ${seconds(item.wallTimeMs)}` : "";
+    // "~" marks an estimate: OpenRouter reported no cost for that clip.
+    const price = item.costUsd == null ? "" : `${item.costIsEstimate ? "~" : ""}${money(item.costUsd)}`;
+    const cost = item.status === "done" ? `${price}, made in ${seconds(item.wallTimeMs)}` : price;
     node = el("figure", { class: "frame", "data-key": key, "data-status": item.status },
       shot,
       edge(i, item.product.title, cost, item.product.url),
-      item.error && item.status !== "done" ? el("p", { class: "error", text: item.error }) : null,
+      item.error && item.status !== "done" && item.status !== "skipped" ? el("p", { class: "error", text: item.error }) : null,
     );
     return node;
   });

@@ -12,7 +12,6 @@
     "dev": "tsx src/app/main.ts",
     "test-run": "tsx scripts/test-run.ts",
     "wall-gif": "tsx scripts/wall-gif.ts",
-    "probe": "tsx scripts/probe.ts",
     "test": "tsx --test test/*.test.ts",
     "typecheck": "tsc --noEmit",
     "check-keys": "bash scripts/check-keys.sh",
@@ -24,6 +23,6 @@
     "typescript": "^5.7.2"
   },
   "dependencies": {
-    "sharp": "^0.34.5"
+    "sharp": "^0.35.6"
   }
 }

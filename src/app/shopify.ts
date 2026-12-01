@@ -42,7 +42,7 @@ export function normalizeStoreUrl(input: string): string {
  */
 export function parseStoreUrl(input: string): { origin: string; collection: string | null } {
   const trimmed = input.trim();
-  if (!trimmed) throw new StoreError("Paste a store address, for example allbirds.com.");
+  if (!trimmed) throw new StoreError("Paste a store address, for example greenstalkgarden.com.");
   let url: URL;
   try {
     url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`);

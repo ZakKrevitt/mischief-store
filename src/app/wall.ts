@@ -20,6 +20,7 @@ import {
   type MischiefResult,
   type ClientOptions,
   type Resolution,
+  type VideoJob,
 } from "../mischief.ts";
 import { toWideFrame, type Fill } from "./canvas.ts";
 import { fillPrompt } from "./prompts.ts";
@@ -43,6 +44,8 @@ export interface WallItem {
   fill?: string;
   jobId?: string;
   costUsd: number | null;
+  /** True when OpenRouter reported no cost and costUsd is the estimate. */
+  costIsEstimate?: boolean;
   estimatedCostUsd: number;
   wallTimeMs: number | null;
   error?: string;
@@ -187,25 +190,41 @@ export async function runWall(opts: WallOptions): Promise<WallManifest> {
       item.status = "generating";
       await save();
       let result: MischiefResult;
+      let lastJob: VideoJob | undefined;
       try {
         result = await generate(
           { image: `data:image/jpeg;base64,${Buffer.from(frame.jpeg).toString("base64")}`, prompt: item.prompt, duration, resolution },
           // No stop signal here: a submitted clip is paid for, so it is always seen through.
-          { ...opts.clientOptions, onUpdate: (job) => { item.jobId = job.id; } },
+          { ...opts.clientOptions, onUpdate: (job) => { item.jobId = job.id; lastJob = job; } },
         );
       } catch (err) {
-        // Nothing submitted: give the estimate back. Submitted and then failed: OpenRouter may
-        // still bill it, so the estimate stays counted against the hard stop.
-        if (item.jobId) hold.settle(null);
-        else hold.release();
+        const job = (err as { job?: VideoJob }).job ?? lastJob;
+        if (!item.jobId) {
+          // Nothing submitted: give the estimate back.
+          hold.release();
+        } else if (job && (job.status === "failed" || job.status === "cancelled" || job.status === "expired")) {
+          // The job ended without a clip: count what OpenRouter reports, otherwise nothing.
+          hold.settle(job.usage?.cost ?? 0);
+        } else {
+          // Timed out (may still finish and bill) or completed and then the download failed
+          // (billed): the clip counts against the hard stop.
+          const cost = job?.status === "completed" && typeof job.usage?.cost === "number" ? job.usage.cost : null;
+          hold.settle(cost);
+          if (job?.status === "completed") {
+            item.costUsd = cost ?? item.estimatedCostUsd;
+            item.costIsEstimate = cost === null;
+          }
+        }
         throw err;
       }
       hold.settle(result.costUsd);
       item.jobId = result.job.id;
+      // Record the cost before writing, so a failed write still shows what the clip cost.
+      item.costUsd = result.costUsd ?? result.estimatedCostUsd;
+      item.costIsEstimate = result.costUsd === null;
+      item.wallTimeMs = result.wallTimeMs;
       item.video = `${name}.mp4`;
       await writeFile(join(dir, item.video), result.video);
-      item.costUsd = result.costUsd ?? result.estimatedCostUsd;
-      item.wallTimeMs = result.wallTimeMs;
       item.status = "done";
     } catch (err) {
       item.status = opts.signal?.aborted && !item.jobId ? "skipped" : "failed";

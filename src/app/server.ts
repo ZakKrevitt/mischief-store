@@ -71,6 +71,11 @@ export function createApp(opts: ServerOptions = {}) {
     const url = new URL(req.url ?? "/", "http://localhost");
     const path = url.pathname;
 
+    // Any web page you visit can send requests to localhost. Refuse ones that did not come
+    // from this app, so a page elsewhere cannot start a wall and spend from your key.
+    const refusal = foreignRequest(req);
+    if (refusal) return json(res, 403, { error: refusal });
+
     if (req.method === "GET" && path === "/api/config") {
       return json(res, 200, {
         presets: PRESETS,
@@ -275,6 +280,32 @@ async function sendFile(req: IncomingMessage, res: ServerResponse, file: string 
   }
   res.writeHead(200, { "Content-Type": type, "Content-Length": size, "Accept-Ranges": "bytes", "Cache-Control": "no-cache" });
   createReadStream(file).pipe(res);
+}
+
+/**
+ * Returns why a request is refused, or null when it came from this app.
+ * - Host must be localhost or 127.0.0.1 on this port (blocks DNS rebinding).
+ * - Origin, when the browser sends one, must be that same host (blocks other sites).
+ * - POSTs must be application/json, which a cross-site page cannot send without a preflight
+ *   that this server never approves.
+ */
+function foreignRequest(req: IncomingMessage): string | null {
+  const port = req.socket.localPort;
+  const allowed = new Set([`localhost:${port}`, `127.0.0.1:${port}`, `[::1]:${port}`]);
+  if (!allowed.has(String(req.headers.host ?? "").toLowerCase())) return "Open the app at http://localhost:" + port + ".";
+  const origin = req.headers.origin;
+  if (origin !== undefined) {
+    let host = "";
+    try {
+      const o = new URL(origin);
+      if (o.protocol === "http:") host = o.host.toLowerCase();
+    } catch {}
+    if (!allowed.has(host)) return "Requests from other sites are refused.";
+  }
+  if (req.method === "POST" && !String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) {
+    return "Send JSON (Content-Type: application/json).";
+  }
+  return null;
 }
 
 function json(res: ServerResponse, status: number, body: unknown) {

@@ -1,12 +1,12 @@
 /**
  * Builds a wall from the command line, without the web page.
  *
- *   npm run test-run -- allbirds.com                          first 12 products, 3 s at 480p
+ *   npm run test-run -- greenstalkgarden.com                      first 12 products, 3 s at 480p
  *   npm run test-run -- https://shop.example.com/collections/tea --limit 16 --preset float
- *   npm run test-run -- allbirds.com --dry-run                frames only, free, no key needed
- *   npm run test-run -- allbirds.com --prompt "Slow push in on the {title}" --duration 5 --resolution 720p
- *   npm run test-run -- allbirds.com --exclude some-handle,other-handle   leave products out
- *   npm run test-run -- allbirds.com --handles one-handle,another-handle   exactly these products
+ *   npm run test-run -- greenstalkgarden.com --dry-run                frames only, free, no key needed
+ *   npm run test-run -- greenstalkgarden.com --prompt "Slow push in on the {title}" --duration 5 --resolution 720p
+ *   npm run test-run -- greenstalkgarden.com --exclude some-handle,other-handle   leave products out
+ *   npm run test-run -- greenstalkgarden.com --handles one-handle,another-handle   exactly these products
  *
  * Writes media/<store>/<id>/: one .jpg first frame and one .mp4 per product, manifest.json with
  * cost and wall time per product, and wall.gif (a grid of the loops) when ffmpeg is installed.
@@ -17,7 +17,7 @@ import { existsSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { createBudget, estimateCostUsd, type Duration, type Resolution } from "../src/mischief.ts";
+import { createBudget, DURATIONS, estimateCostUsd, RESOLUTIONS, type Duration, type Resolution } from "../src/mischief.ts";
 import type { Fill } from "../src/app/canvas.ts";
 import { DEFAULT_PROMPT, PRESETS } from "../src/app/prompts.ts";
 import { fetchProducts } from "../src/app/shopify.ts";
@@ -63,6 +63,15 @@ const duration = Number(values.duration) as Duration;
 const resolution = values.resolution as Resolution;
 const fill = values.fill as Fill;
 const limit = Number(values.limit);
+if (!DURATIONS.includes(duration)) fail(`--duration must be ${DURATIONS.join(" or ")}.`);
+if (!RESOLUTIONS.includes(resolution)) fail(`--resolution must be ${RESOLUTIONS.join(" or ")}.`);
+if (!["auto", "color", "blur"].includes(fill)) fail("--fill must be auto, color or blur.");
+if (!Number.isInteger(limit) || limit < 1) fail("--limit must be a whole number, 1 or more.");
+
+function fail(message: string): never {
+  console.error(message);
+  process.exit(1);
+}
 
 const { origin, collection, products: all } = await fetchProducts(store, { limit: values.handles ? 1000 : Math.max(limit * 2, limit + 10) });
 // --exclude handle1,handle2 leaves products out, for example ones whose photos show people.
@@ -111,7 +120,7 @@ const manifest = await runWall({
       if (seen.get(item.product.id) === item.status) continue;
       seen.set(item.product.id, item.status);
       if (item.status === "done") {
-        console.log(`  done     ${item.product.title}: $${item.costUsd}, ${((item.wallTimeMs ?? 0) / 1000).toFixed(1)} s`);
+        console.log(`  done     ${item.product.title}: ${item.costIsEstimate ? "~" : ""}$${item.costUsd}, made in ${((item.wallTimeMs ?? 0) / 1000).toFixed(1)} s`);
       } else if (item.status === "framed") {
         console.log(`  framed   ${item.product.title} (${item.fill})`);
       } else if (item.status === "failed" || item.status === "skipped") {

@@ -17,16 +17,23 @@ export interface MotionPreset {
   prompt: string;
 }
 
+// The first preset is the default. It says nothing about the background, so it suits both
+// studio shots (colour fill) and lifestyle photos (blur fill).
 export const PRESETS: MotionPreset[] = [
-  {
-    id: "turntable",
-    label: "Turntable",
-    prompt: "The product turns slowly on an unseen turntable, soft studio light sliding across it, steady locked-off camera, clean seamless backdrop",
-  },
   {
     id: "push-in",
     label: "Slow push in",
     prompt: "Slow cinematic push in toward the product, soft light shifting across its surface, the product stays centred and whole",
+  },
+  {
+    id: "breeze",
+    label: "Breeze",
+    prompt: "A gentle breeze moves the leaves and flowers, dappled sunlight drifts slowly across the scene, slow push in, steady camera",
+  },
+  {
+    id: "turntable",
+    label: "Turntable",
+    prompt: "The product turns slowly in place, soft light sliding across it, steady locked-off camera, the background stays still",
   },
   {
     id: "float",

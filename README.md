@@ -36,17 +36,18 @@ cp .env.example .env        # then paste your key from openrouter.ai/settings/ke
 npm run dev                 # open http://localhost:5173
 ```
 
-Paste a store (`allbirds.com`) or one collection (`rareseeds.com/collections/beetroot-seeds`), pick products, pick a motion, and press Animate. Each frame fills in with its loop, its cost and how long it took. Walls are saved in `media/<store>/<id>/` and listed on the start page.
+Paste a store (`greenstalkgarden.com`) or one collection (`greenstalkgarden.com/collections/bestsellers`), pick products, pick a motion, and press Animate. Each frame fills in with its loop, its cost and how long it took. Walls are saved in `media/<store>/<id>/` and listed on the start page.
 
 No key yet? Load a store and press **Preview frames, free**: it shows the exact 16:9 first frames mischief would get, without calling OpenRouter.
 
 ## From the command line
 
 ```bash
-npm run test-run -- allbirds.com                                   # first 12 products, 3 s at 480p
-npm run test-run -- rareseeds.com/collections/beetroot-seeds --limit 16 --preset float
-npm run test-run -- allbirds.com --dry-run                         # frames only, free, no key
-npm run test-run -- allbirds.com --prompt "Slow push in on the {title}" --duration 5 --resolution 720p
+npm run test-run -- greenstalkgarden.com                           # first 12 products, 3 s at 480p
+npm run test-run -- greenstalkgarden.com --preset breeze --limit 16
+npm run test-run -- greenstalkgarden.com --dry-run                 # frames only, free, no key
+npm run test-run -- greenstalkgarden.com --prompt "Slow push in on the {title}" --duration 5 --resolution 720p
+scripts/run-demo.sh                                                # the 16-product wall at the top of this page
 ```
 
 It writes one `.jpg` first frame and one `.mp4` per product, `manifest.json` with the prompt, cost and wall time of each, and `wall.gif` (the loops tiled into one GIF) when ffmpeg is installed. `npm run wall-gif -- media/<store>/<id>` rebuilds the GIF.

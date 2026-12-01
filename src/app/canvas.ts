@@ -12,7 +12,7 @@
  * Photos that are already close to 16:9 are scaled to fill the frame.
  */
 
-import sharp from "sharp";
+import sharp, { type Sharp } from "sharp";
 import type { Resolution } from "../mischief.ts";
 
 export type Fill = "auto" | "color" | "blur";
@@ -68,7 +68,7 @@ export async function toWideFrame(
   const left = Math.round((width - product.info.width) / 2);
   const top = Math.round((height - product.info.height) / 2);
 
-  let backdrop: sharp.Sharp;
+  let backdrop: Sharp;
   let color: string | undefined;
   if (fill === "color") {
     color = border.hex;
