@@ -6,8 +6,9 @@
  * Spend guards: the whole wall is priced before anything is submitted. budget.approve()
  * asks for confirmation above $5 and refuses past $20. Each clip reserves its estimate
  * before it is submitted, so the hard stop holds even mid-run. At most 3 clips run at once.
- * A clip whose poll or download fails is resumed by job id, never submitted again, and a
- * 401, 402 or 403 on submit stops the rest of the wall (every later clip would fail too).
+ * A clip whose poll or download fails is resumed by job id, never submitted again. The
+ * template's batch guard stops the rest of the wall on a 401, 402 or 403 on submit, after
+ * 3 server errors in a row, or after 5 submits that may have been billed.
  */
 
 import { mkdir, writeFile } from "node:fs/promises";
@@ -19,7 +20,7 @@ import {
   mapWithConcurrency,
   resume as mischiefResume,
   resumableJob,
-  shouldStopBatch,
+  createBatchGuard,
   type Duration,
   type MischiefRequest,
   type MischiefResult,
@@ -170,7 +171,9 @@ export async function runWall(opts: WallOptions): Promise<WallManifest> {
   const runnable = manifest.items.filter((i) => i.status === "queued");
   const batch = opts.dryRun ? null : await opts.budget.approve(perClip * runnable.length);
   await save();
-  // Set when a submit fails in a way every later clip would too (bad key, no credits).
+  // Set when the batch guard says stop: a bad key or no credits, or a provider outage that
+  // would keep failing (and maybe billing) submits.
+  const guard = createBatchGuard();
   let stopReason: string | null = null;
   const stopped = () => opts.signal?.aborted || stopReason !== null;
 
@@ -227,7 +230,7 @@ export async function runWall(opts: WallOptions): Promise<WallManifest> {
             // Releases the estimate when nothing was billed (4xx on submit, job failed), and keeps it
             // when it may have been (5xx or network error on submit, poll timeout, failed download).
             hold.fail(failure);
-            if (shouldStopBatch(failure)) stopReason = `Stopped: ${(failure as Error).message}`;
+            if (guard.failed(failure) && stopReason === null) stopReason = `Stopped after: ${(failure as Error).message}`;
             // Completed and then the download failed: it was billed, so show what it cost.
             const last = resumableJob(failure) ?? lastJob;
             if (last?.status === "completed") {
@@ -238,6 +241,7 @@ export async function runWall(opts: WallOptions): Promise<WallManifest> {
             throw failure;
           }
         }
+        guard.succeeded();
         hold.settle(result.costUsd);
         item.jobId = result.job.id;
         // Record the cost before writing, so a failed write still shows what the clip cost.

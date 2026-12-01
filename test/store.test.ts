@@ -357,6 +357,33 @@ test("a submit that fails with a 5xx may have started a job, so its estimate sta
   }
 });
 
+test("three server errors in a row stop the wall, so an outage cannot keep billing", async () => {
+  const mediaDir = await tempMedia();
+  let submits = 0;
+  const budget = createBudget();
+  const manifest = await runWall({
+    origin: "https://shop.test",
+    products: [1, 2, 3, 4, 5, 6].map((id) => product(id)),
+    promptTemplate: "Turntable",
+    budget,
+    mediaDir,
+    concurrency: 1,
+    generate: (async () => {
+      submits++;
+      throw new MischiefError("OpenRouter 502 on POST /api/v1/videos", 502, undefined, undefined, "submit");
+    }) as any,
+    fetchImage: async () => studioPhoto(),
+  });
+  assert.equal(submits, 3);
+  assert.equal(manifest.totals.failed, 3);
+  assert.equal(manifest.totals.skipped, 3);
+  assert.match(manifest.items[5]!.error!, /502/);
+  // Each 502 may have started a job, so all three estimates stay counted; the rest is given back.
+  assert.equal(budget.spentUsd, 0.045);
+  assert.equal(budget.committedUsd, 0);
+  await rm(mediaDir, { recursive: true, maxRetries: 5 });
+});
+
 test("a bad key stops the rest of the wall and gives back its approved spend", async () => {
   const mediaDir = await tempMedia();
   let submits = 0;
