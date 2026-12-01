@@ -15,10 +15,9 @@ const state = {
 };
 
 // Clip prices have a tenth of a cent ($0.015), so show three places only when they are needed.
-const money = (usd, digits) => {
+const money = (usd) => {
   const v = usd ?? 0;
-  const d = digits ?? (Math.round(v * 1000) % 10 !== 0 ? 3 : 2);
-  return `$${v.toFixed(d)}`;
+  return `$${v.toFixed(Math.round(v * 1000) % 10 !== 0 ? 3 : 2)}`;
 };
 const seconds = (ms) => (ms == null ? "" : ms < 60_000 ? `${Math.round(ms / 1000)} s` : `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`);
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -39,7 +38,7 @@ function el(tag, props = {}, ...children) {
 async function api(path, init) {
   const res = await fetch(path, init && { ...init, headers: { "Content-Type": "application/json" } });
   const body = await res.json().catch(() => ({ error: `The server answered ${res.status}.` }));
-  if (!res.ok && res.status !== 409) throw Object.assign(new Error(body.error ?? `The server answered ${res.status}.`), { body });
+  if (!res.ok) throw Object.assign(new Error(body.error ?? `The server answered ${res.status}.`), { body });
   return { status: res.status, body };
 }
 
@@ -51,16 +50,6 @@ function settings() {
     duration: Number(form.elements.duration.value),
     resolution: form.elements.resolution.value,
   };
-}
-
-// Header: session spend against the hard stop.
-
-function renderSpend() {
-  const c = state.config;
-  if (!c) return;
-  const node = $("spend");
-  node.replaceChildren("Spent this session ", el("strong", { text: money(c.spentUsd) }), ` of ${money(c.hardStopUsd, 0)}`);
-  $("no-key").hidden = c.hasKey;
 }
 
 // Setup panel: presets, and the price on the primary button.
@@ -104,14 +93,9 @@ function renderPrice() {
   else if (state.wall?.running) price.textContent = "A wall is running. Stop it or wait for it to finish.";
   else if (n === 0) price.textContent = "Pick at least one product on the sheet.";
   else {
-    const after = (state.config?.spentUsd ?? 0) + total;
-    const note =
-      after > state.config.hardStopUsd ? ` That passes the ${money(state.config.hardStopUsd, 0)} hard stop: pick fewer.`
-      : after > state.config.confirmAboveUsd ? ` Over ${money(state.config.confirmAboveUsd, 0)} for this session, so you will be asked to confirm.`
-      : "";
     price.replaceChildren(
       el("strong", { text: `${plural(n, "clip")} of ${duration} s at ${resolution}` }),
-      `, ${money(perClip)} each. ${state.config.concurrency} run at once.${note}`,
+      `, ${money(perClip)} each. ${state.config.concurrency} run at once.`,
     );
   }
   sizeDock();
@@ -274,7 +258,7 @@ async function loadStore(event) {
   }
 }
 
-async function startWall({ dryRun = false, confirmed = false } = {}) {
+async function startWall({ dryRun = false } = {}) {
   const s = settings();
   if (!s.prompt) {
     $("prompt-error").hidden = false;
@@ -285,16 +269,10 @@ async function startWall({ dryRun = false, confirmed = false } = {}) {
   renderPrice();
   setRunError("");
   try {
-    const { status, body } = await api("/api/walls", {
+    const { body } = await api("/api/walls", {
       method: "POST",
-      body: JSON.stringify({ store: $("store").value.trim(), productIds: ids, ...s, dryRun, confirmed }),
+      body: JSON.stringify({ store: $("store").value.trim(), productIds: ids, ...s, dryRun }),
     });
-    if (status === 409 && body.needsConfirm) {
-      state.busy = false;
-      renderPrice();
-      if (await confirmSpend(body)) return startWall({ dryRun, confirmed: true });
-      return;
-    }
     await openWall(body.store, body.id);
   } catch (err) {
     setRunError(err.message);
@@ -302,16 +280,6 @@ async function startWall({ dryRun = false, confirmed = false } = {}) {
     state.busy = false;
     renderPrice();
   }
-}
-
-function confirmSpend(body) {
-  const dialog = $("confirm");
-  $("confirm-amount").textContent = money(body.totalUsd);
-  $("confirm-body").textContent =
-    `${plural(body.clips, "clip")} at ${money(body.perClipUsd)} each. That brings this session to ${money(body.sessionTotalUsd)}, over the ${money(state.config.confirmAboveUsd, 0)} check. The hard stop stays at ${money(state.config.hardStopUsd, 0)}.`;
-  $("confirm-ok").textContent = `Spend ${money(body.totalUsd)} and animate`;
-  dialog.showModal();
-  return new Promise((resolve) => dialog.addEventListener("close", () => resolve(dialog.returnValue === "ok"), { once: true }));
 }
 
 async function openWall(store, id) {
@@ -323,8 +291,6 @@ async function openWall(store, id) {
       state.wall = body;
       renderWall();
       renderPrice();
-      // The header's session spend moves with every clip, so refresh it on each tick.
-      await refreshConfig();
       if (body.running) state.pollTimer = setTimeout(tick, 1500);
     } catch (err) {
       setRunError(err.message);
@@ -356,12 +322,6 @@ function backToProducts() {
 function stopPolling() {
   clearTimeout(state.pollTimer);
   state.pollTimer = null;
-}
-
-async function refreshConfig() {
-  state.config = (await api("/api/config")).body;
-  renderSpend();
-  renderPrice();
 }
 
 function setRunError(message) {
@@ -399,7 +359,7 @@ $("prompt").addEventListener("input", () => { if ($("prompt").value.trim()) $("p
 
 addEventListener("resize", sizeDock);
 state.config = (await api("/api/config")).body;
-renderSpend();
+$("no-key").hidden = state.config.hasKey;
 renderPresets();
 renderPrice();
 

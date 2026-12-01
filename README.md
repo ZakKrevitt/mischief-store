@@ -22,8 +22,8 @@ sides with the photo's own border colour for studio shots, or a blurred copy for
 The API is async: POST /api/v1/videos, poll the polling_url until completed, then download
 /api/v1/videos/{id}/content?index=0.
 Read the key from OPENROUTER_API_KEY in .env and never hardcode it.
-Price the whole wall before submitting anything. Ask the user to confirm above $5, refuse to pass
-$20, and run at most 3 clips at once. Never retry a submit automatically.
+Price the whole wall before submitting anything, and run at most 3 clips at once. Never retry a
+submit automatically.
 Show the cost and wall time of every clip and the total.
 ```
 
@@ -74,12 +74,7 @@ mischief only makes 16:9, and it center-crops any other input shape. On a square
 
 Every clip shows the cost OpenRouter reported. A clip takes about 16 to 27 seconds, and 3 run at once, so a wall of 12 takes about two minutes.
 
-Spend guards, for the whole session the server is running:
-
-- The wall is priced before anything is sent.
-- Above $5 the page asks you to confirm the amount (the CLI asks in the terminal).
-- At $20 it stops: a wall that would pass it is refused, and each clip reserves its cost before it is submitted, so the stop holds mid-run.
-- At most 3 clips run at once. **Stop new clips** lets the running ones finish and starts no more.
+The Animate button shows the wall's price before anything is sent. At most 3 clips run at once. **Stop new clips** lets the running ones finish and starts no more.
 
 ## When not to use it
 
@@ -87,7 +82,7 @@ mischief is for fast, cheap drafts: a whole catalogue in motion for the cost of 
 
 It reads public `products.json` feeds. Some stores turn the feed off or block scripts; the page says so. Product photos belong to the store: animate your own store, or ask before you publish loops made from someone else's.
 
-It runs on your machine on purpose. There is no Deploy button: a public copy would let anyone who finds it spend your key, and the clips are written to local disk. To put it online, add sign-in and a per-user budget first.
+It runs on your machine on purpose. There is no Deploy button: a public copy would let anyone who finds it spend your key, and the clips are written to local disk. To put it online, add sign-in first.
 
 ## Layout
 
@@ -96,7 +91,7 @@ src/mischief.ts       the shared client (copied unchanged from mischief-template
 src/app/shopify.ts    reads products.json, store and collection links
 src/app/canvas.ts     puts each photo on a 16:9 frame
 src/app/prompts.ts    motion presets and {title} placeholders
-src/app/wall.ts       one wall: frame, reserve, animate, save, with the spend guards
+src/app/wall.ts       one wall: frame, animate, save, with the batch guard
 src/app/server.ts     the local web server and JSON API
 src/app/main.ts       npm run dev
 public/               the page: plain HTML, CSS and JavaScript, no build step

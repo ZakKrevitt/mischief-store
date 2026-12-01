@@ -7,7 +7,7 @@ Notes for coding agents working in this repo or building the same thing elsewher
 A small local web app (and a CLI) that reads a Shopify store's `products.json`, puts every product photo on a 16:9 frame, animates each one with tbc/mischief-1 on OpenRouter, and shows the loops as a wall with the cost of each.
 
 - `src/mischief.ts`: the shared client, copied unchanged from [mischief-template](https://github.com/ZakKrevitt/mischief-template). Change it there first, then copy it here.
-- `src/app/`: the kit. `shopify.ts` (feed), `canvas.ts` (16:9 frame), `prompts.ts` (motion presets), `wall.ts` (one wall, with the spend guards), `server.ts` (web server and JSON API), `main.ts` (`npm run dev`).
+- `src/app/`: the kit. `shopify.ts` (feed), `canvas.ts` (16:9 frame), `prompts.ts` (motion presets), `wall.ts` (one wall, with the batch guard), `server.ts` (web server and JSON API), `main.ts` (`npm run dev`).
 - `public/`: the page. Plain HTML, CSS and JavaScript with no build step, so it reads top to bottom.
 - `scripts/test-run.ts` (a wall from the CLI), `scripts/wall-gif.ts` (tiles a wall into one GIF), `scripts/check-keys.sh` (the pre-push key check).
 
@@ -18,7 +18,7 @@ The full table and its sources are in mischief-template's AGENTS.md. What matter
 - Every clip needs a start image (`first_frame`) and a prompt. A missing prompt is a free 400.
 - Output is 16:9 only: 480p is 832x480, 720p is 1280x720, 16 fps, 3 or 5 seconds, no audio.
 - Non-16:9 input is center-cropped by the model. That is why `canvas.ts` exists.
-- 0.5 cents per second at 480p, 1 cent at 720p. `usage.cost` is on the completed job.
+- 0.5 cents per second at 480p, 1 cent at 720p, so a clip costs $0.015 (3 s at 480p) to $0.05 (5 s at 720p). `usage.cost` is on the completed job.
 - 16 to 27 s per clip. Outputs can be downloaded for 24 hours; this kit saves the MP4 at once.
 - The seed is not repeatable, so the kit does not send one.
 
@@ -41,12 +41,11 @@ The full table and its sources are in mischief-template's AGENTS.md. What matter
 
 Motion prompts should keep the product whole and the camera steady: big camera moves reveal the padding. The presets in `prompts.ts` say "the product" rather than `{title}`, because store titles are long and noisy ("Melon Seeds, Oliver's Pearl Cluster") and the model sees the product in the frame anyway.
 
-## Spend guards (wall.ts, server.ts)
+## Cost and failures (wall.ts, server.ts)
 
-- `priceWall()` prices a wall before anything runs. The server answers `409 { needsConfirm }` when the session would pass $5 and the request lacks `confirmed: true`, and `400` when it would pass $20.
-- `runWall()` calls `budget.approve(total)` once for the wall, `budget.reserve(estimate, batch)` before each submit, and `batch.close()` at the end to give back unused spend. A clip that fails before submitting releases its hold. A poll or download failure is finished with `resume(job)`, never submitted again. Otherwise `hold.fail(err)` releases or keeps the estimate by `billingOutcome(err)`. `createBatchGuard()` stops the rest of the wall on a 401, 402 or 403 on submit, after 3 server errors in a row, or after 5 submits that may have been billed.
+- `priceWall()` prices a wall before anything runs; the page shows it on the Animate button. Each clip records the cost OpenRouter reported (or the price table's estimate, marked `~`) and its wall time, and the wall keeps a running total.
+- A poll or download failure is finished with `resume(job)`, never submitted again. `billingOutcome(err)` says whether a failed clip may have been billed. `createBatchGuard()` stops the rest of the wall on a 401, 402 or 403 on submit, after 3 server errors in a row, or after 5 submits that may have been billed.
 - `src/mischief.ts` is copied byte for byte from mischief-template main. Change it there, then copy it here.
-- One budget per server process, so several walls in one session cannot add up past $20. Restarting the server starts a new session.
 - At most 3 clips at once (`mapWithConcurrency`). Stop skips clips that have not been submitted; submitted clips are always polled to the end and saved, because they are paid for.
 - Never retry a submit. The client retries polls and downloads only.
 
@@ -62,7 +61,7 @@ Motion prompts should keep the product whole and the camera steady: big camera m
 ## Rules
 
 - The key comes from `OPENROUTER_API_KEY` in `.env`, and only the client sends it, only to openrouter.ai.
-- The server listens on 127.0.0.1. Anyone who can reach it can spend the key. Do not expose it without sign-in and a per-user budget.
+- The server listens on 127.0.0.1. Anyone who can reach it can spend the key. Do not expose it without sign-in.
 - Store data is untrusted: the page writes titles with `textContent`, and the server only serves files inside `public/` and `media/`.
 - Run `npm test` (offline: Shopify and OpenRouter are faked) and `npm run typecheck` before pushing.
 

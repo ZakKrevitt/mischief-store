@@ -10,18 +10,17 @@
  *
  * Writes media/<store>/<id>/: one .jpg first frame and one .mp4 per product, manifest.json with
  * cost and wall time per product, and wall.gif (a grid of the loops) when ffmpeg is installed.
- * Spend guards: asks before passing $5, refuses to pass $20, runs 3 clips at a time.
+ * Runs 3 clips at a time.
  */
 
 import { existsSync } from "node:fs";
-import { createInterface } from "node:readline/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { createBudget, DURATIONS, estimateCostUsd, RESOLUTIONS, type Duration, type Resolution } from "../src/mischief.ts";
+import { DURATIONS, estimateCostUsd, RESOLUTIONS, type Duration, type Resolution } from "../src/mischief.ts";
 import type { Fill } from "../src/app/canvas.ts";
 import { DEFAULT_PROMPT, PRESETS } from "../src/app/prompts.ts";
 import { fetchProducts } from "../src/app/shopify.ts";
-import { CONFIRM_ABOVE_USD, HARD_STOP_USD, priceWall, runWall } from "../src/app/wall.ts";
+import { priceWall, runWall } from "../src/app/wall.ts";
 import { makeWallGif } from "./wall-gif.ts";
 
 if (existsSync(".env")) process.loadEnvFile(".env");
@@ -38,7 +37,6 @@ const { values, positionals } = parseArgs({
     exclude: { type: "string", default: "" },
     handles: { type: "string", default: "" },
     "dry-run": { type: "boolean", default: false },
-    yes: { type: "boolean", default: false },
   },
 });
 
@@ -93,18 +91,6 @@ console.log(
     : `${price.clips} clips of ${duration} s at ${resolution}, $${estimateCostUsd(duration, resolution)} each, about $${price.totalUsd} in all`,
 );
 
-const budget = createBudget({
-  confirmAboveUsd: CONFIRM_ABOVE_USD,
-  hardStopUsd: HARD_STOP_USD,
-  confirm: async (planned) => {
-    if (values.yes) return true;
-    const rl = createInterface({ input: process.stdin, output: process.stdout });
-    const answer = await rl.question(`This wall costs about $${planned}, over $${CONFIRM_ABOVE_USD}. Spend it? (y/N) `);
-    rl.close();
-    return /^y(es)?$/i.test(answer.trim());
-  },
-});
-
 const seen = new Map<number, string>();
 const manifest = await runWall({
   origin,
@@ -114,7 +100,6 @@ const manifest = await runWall({
   resolution,
   fill,
   dryRun,
-  budget,
   onUpdate: (m) => {
     for (const item of m.items) {
       if (seen.get(item.product.id) === item.status) continue;
