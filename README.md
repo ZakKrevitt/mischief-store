@@ -4,6 +4,8 @@ Paste a Shopify store address and get a wall of looping product videos, made wit
 
 ![A wall of 16 GreenStalk product loops](docs/wall.gif)
 
+The wall above: 16 GreenStalk products (`scripts/run-demo.sh`, Breeze preset), 3 s at 480p. It cost $0.24 and took 107 s with 3 clips at a time.
+
 ## Copy for AI
 
 ```text
