@@ -335,6 +335,28 @@ test("when resuming fails too, the clip stays counted, and a billed clip shows i
   }
 });
 
+test("a submit that fails with a 5xx may have started a job, so its estimate stays counted", async () => {
+  for (const [status, spent] of [[502, 0.015], [400, 0]] as const) {
+    const mediaDir = await tempMedia();
+    const budget = createBudget();
+    const manifest = await runWall({
+      origin: "https://shop.test",
+      products: [product(1)],
+      promptTemplate: "Turntable",
+      budget,
+      mediaDir,
+      generate: (async () => {
+        throw new MischiefError(`OpenRouter ${status} on POST /api/v1/videos`, status, undefined, undefined, "submit");
+      }) as any,
+      fetchImage: async () => studioPhoto(),
+    });
+    assert.equal(manifest.totals.failed, 1, String(status));
+    assert.equal(budget.spentUsd, spent, String(status));
+    assert.equal(budget.committedUsd, 0, String(status));
+    await rm(mediaDir, { recursive: true, maxRetries: 5 });
+  }
+});
+
 test("a bad key stops the rest of the wall and gives back its approved spend", async () => {
   const mediaDir = await tempMedia();
   let submits = 0;

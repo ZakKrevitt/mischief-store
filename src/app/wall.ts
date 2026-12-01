@@ -200,6 +200,7 @@ export async function runWall(opts: WallOptions): Promise<WallManifest> {
         // Throws once the next clip would pass the hard stop; nothing is submitted.
         const hold = opts.budget.reserve(perClip, batch ?? undefined);
         item.status = "generating";
+        const clipStarted = Date.now();
         await save();
         let result!: Pick<MischiefResult, "job" | "video" | "costUsd" | "wallTimeMs">;
         let lastJob: VideoJob | undefined;
@@ -223,9 +224,9 @@ export async function runWall(opts: WallOptions): Promise<WallManifest> {
             }
           }
           if (failure !== null) {
-            if (!item.jobId) hold.release();
-            // Releases the estimate when nothing was billed (rejected submit, job failed), keeps it otherwise.
-            else hold.fail(failure);
+            // Releases the estimate when nothing was billed (4xx on submit, job failed), and keeps it
+            // when it may have been (5xx or network error on submit, poll timeout, failed download).
+            hold.fail(failure);
             if (shouldStopBatch(failure)) stopReason = `Stopped: ${(failure as Error).message}`;
             // Completed and then the download failed: it was billed, so show what it cost.
             const last = resumableJob(failure) ?? lastJob;
@@ -242,7 +243,8 @@ export async function runWall(opts: WallOptions): Promise<WallManifest> {
         // Record the cost before writing, so a failed write still shows what the clip cost.
         item.costUsd = result.costUsd ?? item.estimatedCostUsd;
         item.costIsEstimate = result.costUsd === null;
-        item.wallTimeMs = result.wallTimeMs;
+        // From submit to clip, including any resume.
+        item.wallTimeMs = Date.now() - clipStarted;
         item.video = `${name}.mp4`;
         await writeFile(join(dir, item.video), result.video);
         item.status = "done";
