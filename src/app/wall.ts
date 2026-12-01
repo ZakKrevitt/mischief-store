@@ -11,6 +11,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  billingOutcome,
   estimateCostUsd,
   generate as mischiefGenerate,
   mapWithConcurrency,
@@ -219,6 +220,10 @@ export async function runWall(opts: WallOptions): Promise<WallManifest> {
             const cost = typeof last.usage?.cost === "number" ? last.usage.cost : null;
             item.costUsd = cost ?? item.estimatedCostUsd;
             item.costIsEstimate = cost === null;
+          } else if (billingOutcome(failure) === "may_be_billed") {
+            // A submit, poll or download that failed without a clear answer may still bill: count the estimate.
+            item.costUsd = item.estimatedCostUsd;
+            item.costIsEstimate = true;
           }
           throw failure;
         }

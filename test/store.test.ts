@@ -304,8 +304,8 @@ test("a poll or download failure is resumed by job id, never submitted again", a
   }
 });
 
-test("when resuming fails too, the clip fails, and a billed clip shows its cost", async () => {
-  for (const [kind, itemCost] of [["timeout", null], ["download", 0.016]] as const) {
+test("when resuming fails too, the clip fails, and a clip that may be billed shows its cost", async () => {
+  for (const [kind, itemCost] of [["timeout", 0.015], ["download", 0.016]] as const) {
     const mediaDir = await tempMedia();
     const fake = fakeGenerate({ failFor: [2], failKind: kind });
     let resumeError: MischiefError | undefined;
@@ -328,8 +328,8 @@ test("when resuming fails too, the clip fails, and a billed clip shows its cost"
   }
 });
 
-test("a submit that fails with a 5xx may have started a job; a 4xx did not", async () => {
-  for (const [status, outcome] of [[502, "may_be_billed"], [400, "not_billed"]] as const) {
+test("a submit that fails with a 5xx may have started a job and counts its estimate; a 4xx did not", async () => {
+  for (const [status, outcome, itemCost] of [[502, "may_be_billed", 0.015], [400, "not_billed", null]] as const) {
     const mediaDir = await tempMedia();
     const err = new MischiefError(`OpenRouter ${status} on POST /api/v1/videos`, status, undefined, undefined, "submit");
     const manifest = await runWall({
@@ -344,7 +344,7 @@ test("a submit that fails with a 5xx may have started a job; a 4xx did not", asy
     });
     assert.equal(manifest.totals.failed, 1, String(status));
     assert.equal(billingOutcome(err), outcome, String(status));
-    assert.equal(manifest.items[0]!.costUsd, null, String(status));
+    assert.equal(manifest.items[0]!.costUsd, itemCost, String(status));
     await rm(mediaDir, { recursive: true, maxRetries: 5 });
   }
 });
