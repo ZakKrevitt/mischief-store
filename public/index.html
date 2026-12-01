@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>mischief-store</title>
+  <meta name="description" content="Animate every product photo in a Shopify store with tbc/mischief-1, with the cost of each loop.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23151614'/%3E%3Crect x='3' y='4' width='10' height='8' fill='%23f3f4f1'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="bar">
+    <a class="name" href="/">mischief-store</a>
+    <form class="store" id="store-form" novalidate>
+      <label class="sr" for="store">Shopify store address</label>
+      <input id="store" name="store" type="text" inputmode="url" autocomplete="url" spellcheck="false"
+             placeholder="Paste a Shopify store, e.g. allbirds.com or a /collections/ link" required>
+      <button type="submit" class="secondary" id="load">Load products</button>
+    </form>
+    <p class="spend" id="spend" aria-live="polite"></p>
+  </header>
+
+  <p class="notice" id="no-key" hidden>No OpenRouter key yet. You can load a store and preview frames for free. To animate, add <code>OPENROUTER_API_KEY</code> to <code>.env</code> and restart <code>npm run dev</code>.</p>
+
+  <main class="layout">
+    <form class="setup" id="setup" novalidate>
+      <fieldset>
+        <legend>Motion</legend>
+        <div class="segmented" id="presets" role="radiogroup" aria-label="Motion preset"></div>
+        <label class="field-label" for="prompt">Prompt for every product</label>
+        <textarea id="prompt" name="prompt" rows="4" required></textarea>
+        <p class="hint">Say how the camera and light move. <code>{title}</code> puts each product's name in.</p>
+        <p class="field-error" id="prompt-error" hidden>Write a prompt. mischief needs one for every clip.</p>
+      </fieldset>
+
+      <fieldset>
+        <legend>Square and tall photos</legend>
+        <div class="segmented" role="radiogroup" aria-label="How to fill the sides of the 16:9 frame">
+          <label><input type="radio" name="fill" value="auto" checked><span>Auto</span></label>
+          <label><input type="radio" name="fill" value="color"><span>Colour</span></label>
+          <label><input type="radio" name="fill" value="blur"><span>Blur</span></label>
+        </div>
+        <p class="hint">mischief only makes 16:9. The whole photo goes on a 16:9 frame, and the sides are filled with its backdrop colour or a blurred copy. Auto picks per photo.</p>
+      </fieldset>
+
+      <fieldset class="pair">
+        <div>
+          <legend>Length</legend>
+          <div class="segmented" role="radiogroup" aria-label="Clip length">
+            <label><input type="radio" name="duration" value="3" checked><span>3 s</span></label>
+            <label><input type="radio" name="duration" value="5"><span>5 s</span></label>
+          </div>
+        </div>
+        <div>
+          <legend>Quality</legend>
+          <div class="segmented" role="radiogroup" aria-label="Resolution">
+            <label><input type="radio" name="resolution" value="480p" checked><span>480p</span></label>
+            <label><input type="radio" name="resolution" value="720p"><span>720p</span></label>
+          </div>
+        </div>
+      </fieldset>
+
+      <div class="dock">
+        <p class="price" id="price" aria-live="polite">Load a store to pick products.</p>
+        <button type="submit" class="primary" id="animate" disabled>Animate products</button>
+        <button type="button" class="secondary" id="preview" disabled>Preview frames, free</button>
+        <p class="field-error" id="run-error" role="alert" hidden></p>
+      </div>
+    </form>
+
+    <section class="sheet" id="sheet" aria-labelledby="sheet-title">
+      <div class="sheet-head">
+        <h1 id="sheet-title">Paste a Shopify store to start</h1>
+        <p class="sheet-status" id="sheet-status" aria-live="polite"></p>
+        <div class="sheet-actions" id="sheet-actions"></div>
+      </div>
+      <div class="frames" id="frames"></div>
+      <div class="empty" id="empty">
+        <p>Every product photo becomes a frame on this sheet. Choose which ones to animate, then each loop fills in with what it cost.</p>
+        <div id="past"></div>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="confirm" aria-labelledby="confirm-title">
+    <form method="dialog">
+      <h2 id="confirm-title">Spend about <span id="confirm-amount"></span>?</h2>
+      <p id="confirm-body"></p>
+      <div class="dialog-actions">
+        <button value="cancel" class="secondary" autofocus>Cancel</button>
+        <button value="ok" class="primary" id="confirm-ok">Spend and animate</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

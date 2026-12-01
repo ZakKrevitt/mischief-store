@@ -1,0 +1,29 @@
+{
+  "name": "mischief-store",
+  "version": "0.1.0",
+  "description": "Paste a Shopify store, animate every product photo with tbc/mischief-1 on OpenRouter, get a wall of loops with the cost of each",
+  "license": "MIT",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=20.12"
+  },
+  "scripts": {
+    "dev": "tsx src/app/main.ts",
+    "test-run": "tsx scripts/test-run.ts",
+    "wall-gif": "tsx scripts/wall-gif.ts",
+    "probe": "tsx scripts/probe.ts",
+    "test": "tsx --test test/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "check-keys": "bash scripts/check-keys.sh",
+    "prepare": "git config core.hooksPath .githooks || true"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  },
+  "dependencies": {
+    "sharp": "^0.34.5"
+  }
+}
