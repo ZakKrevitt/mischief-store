@@ -339,6 +339,27 @@ test("when resuming fails too, the clip fails, and a clip that may be billed sho
   }
 });
 
+test("a resume whose output expired still shows the cost OpenRouter reported", async () => {
+  const mediaDir = await tempMedia();
+  const fake = fakeGenerate({ failFor: [1], failKind: "timeout" });
+  const manifest = await runWall({
+    origin: "https://shop.test",
+    products: [product(1)],
+    promptTemplate: "Turntable",
+    mediaDir,
+    concurrency: 1,
+    generate: fake.generate as any,
+    resume: (async (job: any) => {
+      throw new MischiefError("OpenRouter 410 on GET /content", 410, undefined, { ...job, status: "completed", usage: { cost: 0.02 }, expires_at: 1 }, "download");
+    }) as any,
+    fetchImage: async () => studioPhoto(),
+  });
+  assert.equal(manifest.items[0]!.status, "failed");
+  assert.equal(manifest.items[0]!.costUsd, 0.02, "the reported cost, not the estimate");
+  assert.equal(manifest.items[0]!.costIsEstimate, false);
+  await rm(mediaDir, { recursive: true, maxRetries: 5 });
+});
+
 test("a submit that fails with a 5xx may have started a job and counts its estimate; a 4xx did not", async () => {
   for (const [status, outcome, itemCost] of [[502, "may_be_billed", 0.015], [400, "not_billed", null]] as const) {
     const mediaDir = await tempMedia();
