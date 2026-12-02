@@ -11,6 +11,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  MischiefError,
   billingOutcome,
   estimateCostUsd,
   generate as mischiefGenerate,
@@ -215,7 +216,8 @@ export async function runWall(opts: WallOptions): Promise<WallManifest> {
         if (failure !== null) {
           if (guard.failed(failure) && stopReason === null) stopReason = `Stopped after: ${(failure as Error).message}`;
           // Completed and then the download failed: it was billed, so show what it cost.
-          const last = resumableJob(failure) ?? lastJob;
+          // The failure's own job is kept even when its output expired and it cannot be resumed.
+          const last = (failure instanceof MischiefError ? failure.job : undefined) ?? lastJob;
           if (last?.status === "completed") {
             const cost = typeof last.usage?.cost === "number" ? last.usage.cost : null;
             item.costUsd = cost ?? item.estimatedCostUsd;
