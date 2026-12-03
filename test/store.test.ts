@@ -643,3 +643,18 @@ test("server: refuses requests from other sites, so a web page cannot spend the 
     await close();
   }
 });
+
+
+test("server: duplicate wall requests share a run and a different wall waits", async () => {
+  const { call, close, fake } = await startServer();
+  try {
+    const body = { store: "shop.test", productIds: [1, 2, 3], prompt: "Turntable", duration: 3, resolution: "480p" };
+    const [a, b] = await Promise.all([call("/api/walls", body), call("/api/walls", body)]);
+    assert.equal(a.status, 202); assert.equal(b.status, 202);
+    assert.deepEqual(a.body, b.body);
+    const different = await call("/api/walls", { ...body, prompt: "Push in" });
+    assert.equal(different.status, 409);
+    await waitForWall(call, a.body.store, a.body.id);
+    assert.equal(fake.requests.length, 3);
+  } finally { await close(); }
+});
