@@ -57,6 +57,8 @@ export function createApp(opts: ServerOptions = {}) {
   const catalogue = new Map<string, { origin: string; collection: string | null; products: Product[] }>();
   const running = new Map<string, { controller: AbortController; manifest: WallManifest | null }>();
 
+  const pendingWalls = new Map<string, { started: Promise<WallManifest>; price?: ReturnType<typeof priceWall> }>();
+
   async function handle(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url ?? "/", "http://localhost");
     const path = url.pathname;
@@ -87,7 +89,7 @@ export function createApp(opts: ServerOptions = {}) {
     if (req.method === "POST" && path === "/api/walls") {
       const body = await readJson(req);
       const store = String(body.store ?? "");
-      const ids = new Set((Array.isArray(body.productIds) ? body.productIds : []).map(Number));
+      const ids = new Set<number>((Array.isArray(body.productIds) ? body.productIds : []).map(Number));
       const duration = Number(body.duration ?? 3) as Duration;
       const resolution = String(body.resolution ?? "480p") as Resolution;
       const fill = (["auto", "color", "blur"].includes(body.fill) ? body.fill : "auto") as Fill;
@@ -101,44 +103,48 @@ export function createApp(opts: ServerOptions = {}) {
       }
 
       const key = catalogueKey(store);
-      const cat = catalogue.get(key) ?? (await readProducts(store, { limit: 250 }));
-      catalogue.set(key, cat);
-      const products = cat.products.filter((p) => ids.has(p.id));
-      if (products.length === 0) return json(res, 400, { error: "Pick at least one product." });
-
-      const price = priceWall(products, duration, resolution);
-      const controller = new AbortController();
+      const signature = JSON.stringify([key, [...ids].sort((a, b) => a - b), duration, resolution, fill, prompt, dryRun]);
+      const existing = pendingWalls.get(signature);
+      if (existing) {
+        const first = await existing.started;
+        return json(res, 202, { store: first.store, id: first.id, ...existing.price });
+      }
+      if (pendingWalls.size) return json(res, 409, { error: "A wall is already running. Wait for it to finish before starting another." });
       let resolveStarted!: (m: WallManifest) => void;
       let rejectStarted!: (e: unknown) => void;
       const started = new Promise<WallManifest>((ok, fail) => ((resolveStarted = ok), (rejectStarted = fail)));
-      const entry: { controller: AbortController; manifest: WallManifest | null } = { controller, manifest: null };
-
-      const run = runWall({
-        origin: cat.origin,
-        products,
-        promptTemplate: prompt,
-        duration,
-        resolution,
-        fill,
-        dryRun,
-        mediaDir,
-        signal: controller.signal,
-        ...opts.wallOverrides,
-        onUpdate: (m) => {
-          if (!entry.manifest) {
-            running.set(`${m.store}/${m.id}`, entry);
-            resolveStarted(m);
-          }
-          entry.manifest = m;
-        },
-      });
-      run
-        .catch((err) => rejectStarted(err))
-        .finally(() => {
+      const request: { started: Promise<WallManifest>; price?: ReturnType<typeof priceWall> } = { started };
+      pendingWalls.set(signature, request); // before the first await: double presses share one run
+      let price: ReturnType<typeof priceWall>;
+      try {
+        const cat = catalogue.get(key) ?? (await readProducts(store, { limit: 250 }));
+        catalogue.set(key, cat);
+        const products = cat.products.filter((p) => ids.has(p.id));
+        if (products.length === 0) throw new MischiefError("Pick at least one product.");
+        price = priceWall(products, duration, resolution);
+        request.price = price;
+        const controller = new AbortController();
+        const entry: { controller: AbortController; manifest: WallManifest | null } = { controller, manifest: null };
+        void runWall({
+          origin: cat.origin, products, promptTemplate: prompt, duration, resolution, fill, dryRun,
+          mediaDir, signal: controller.signal, ...opts.wallOverrides,
+          onUpdate: (m) => {
+            if (!entry.manifest) {
+              running.set(`${m.store}/${m.id}`, entry);
+              resolveStarted(m);
+            }
+            entry.manifest = m;
+          },
+        }).catch((err) => rejectStarted(err)).finally(() => {
           if (entry.manifest) running.delete(`${entry.manifest.store}/${entry.manifest.id}`);
+          pendingWalls.delete(signature);
         });
+      } catch (err) {
+        pendingWalls.delete(signature);
+        rejectStarted(err);
+      }
       const first = await started;
-      return json(res, 202, { store: first.store, id: first.id, ...price });
+      return json(res, 202, { store: first.store, id: first.id, ...price! });
     }
 
     if (req.method === "GET" && path === "/api/walls") {

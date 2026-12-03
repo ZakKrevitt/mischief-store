@@ -31,7 +31,7 @@ export function makeWallGif(dir: string, manifest: WallManifest, opts: { columns
     const mb = statSync(out).size / 1024 / 1024;
     if (mb <= MAX_MB) return out;
     if (n === sizes.length - 1) {
-      console.warn(`${out} is ${mb.toFixed(1)} MB, over GitHub's 10 MB inline limit. Use --max or fewer columns.`);
+      console.warn(`${out} is ${mb.toFixed(1)} MB, over GitHub's 10 MB inline limit. Build a smaller wall, or call makeWallGif with a smaller max value or fewer columns.`);
       return out;
     }
   }
